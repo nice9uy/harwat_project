@@ -4,7 +4,7 @@ from django.contrib.auth.models import Group, User
 from django.test import TestCase
 from django.urls import reverse
 
-from accounts import roles
+from accounts import form_group, roles
 from accounts.models import AksesFormTambah, Anggota
 from accounts.tests_bantu import kode_hapus
 
@@ -99,8 +99,8 @@ class FormGroupTests(TestCase):
             self.client.post(self._url("hapus", self.penambah), {"kode": kode, **kode_hapus(self.client, f"form_group:{self.penambah.publik.uuid}:{kode}")})
         self.client.login(username="penambah1", password="rahasia-123")
         response = self.client.get(reverse("accounts:form_tambah"))
-        self.assertContains(response, 'name="golongan" value="bermotor"')
-        self.assertNotContains(response, 'name="golongan" value="B"')
+        self.assertContains(response, '<option value="bermotor">')
+        self.assertNotContains(response, '<option value="B">')
         self.assertNotContains(response, 'name="golongan" value="diesel"')
         buat = reverse("fleet:vehicle_create")
         self.assertEqual(self.client.get(f"{buat}?group=diesel&penambah=1").status_code, 403)
@@ -116,8 +116,23 @@ class FormGroupTests(TestCase):
     def test_member_without_setting_opens_every_form(self):
         self.client.login(username="penambah1", password="rahasia-123")
         response = self.client.get(reverse("accounts:form_tambah"))
-        for kode in ("B", "bermotor", "diesel"):
+        for kode in ("diesel", "jeep", "ranum"):
             self.assertContains(response, f'name="golongan" value="{kode}"')
+        for kode in ("pemadam", "eskavator", "ambulan"):
+            self.assertContains(response, f'<option value="{kode}">')
+        # Golongan B and Motor sit under RANUM, in its dropdown only.
+        for kode in ("B", "bermotor"):
+            self.assertNotContains(response, f'name="golongan" value="{kode}"')
+            self.assertContains(response, f'<option value="{kode}">')
+
+    def test_ranum_follows_its_children(self):
+        self.assertNotIn("ranum", form_group.SEMUA)
+        for kode in ("B", "bermotor"):
+            self.assertIn("ranum", self._form(self.penambah))
+            self.client.post(self._url("hapus", self.penambah), {"kode": kode, **kode_hapus(self.client, f"form_group:{self.penambah.publik.uuid}:{kode}")})
+        self.assertNotIn("ranum", self._form(self.penambah))
+        self.client.login(username="penambah1", password="rahasia-123")
+        self.assertNotContains(self.client.get(reverse("accounts:form_tambah")), 'value="ranum"')
 
     def test_no_form_left(self):
         for kode, _ in roles.FORM_TAMBAH:

@@ -757,6 +757,32 @@ class PemeriksaanRansusForm(PemeriksaanDieselForm):
         model = PemeriksaanRansus
 
 
+class _PemeriksaanJenisRansusForm(PemeriksaanRansusForm):
+    """A RANSUS kind with a paper form of its own: the RANSUS form and tables,
+    with that kind's equipment, for that kind's vehicles only."""
+
+    jenis = None
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["vehicle"].queryset = self.fields["vehicle"].queryset.filter(jenis_ransus=self.jenis)
+
+
+class PemeriksaanAmbulanForm(_PemeriksaanJenisRansusForm):
+    jenis = Vehicle.JenisRansus.AMBULAN
+    alat = checklist.KOMPONEN_AMBULAN_BERNOMOR
+
+
+class PemeriksaanEskavatorForm(_PemeriksaanJenisRansusForm):
+    jenis = Vehicle.JenisRansus.ESKAVATOR
+    alat = checklist.KOMPONEN_ESKAVATOR_BERNOMOR
+
+
+class PemeriksaanPemadamForm(_PemeriksaanJenisRansusForm):
+    jenis = Vehicle.JenisRansus.PEMADAM
+    alat = checklist.KOMPONEN_PEMADAM_BERNOMOR
+
+
 class SatuanForm(forms.ModelForm):
     class Meta:
         model = Satuan

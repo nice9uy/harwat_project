@@ -194,7 +194,7 @@
                               this.loadDraft();
                               this.startDraftTimer();
                           }, { once: true });
-                          htmx.ajax('GET', '{% url 'accounts:pemeriksaan_checklist' 'KODE' %}'.replace('KODE', encodeURIComponent(data.group_kode)), checklist);
+                          htmx.ajax('GET', '{% url 'accounts:pemeriksaan_checklist' 'KODE' %}'.replace('KODE', encodeURIComponent(data.form_kode || data.group_kode)), checklist);
                       }
                   } else this.scanError = data.error || 'Kendaraan tidak ditemukan.';
               } catch { this.scanError = 'Gagal mengambil data kendaraan.'; }

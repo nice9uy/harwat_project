@@ -12,7 +12,8 @@ from . import roles
 from .models import AksesFormTambah, Anggota
 
 _GROUP_PENAMBAH = roles.GROUP_NAMES["tim_penambahan_data"]
-SEMUA = [kode for kode, _ in roles.FORM_TAMBAH]
+# RANUM follows its children (roles.form_tambah_boleh): nothing to set on it.
+SEMUA = [kode for kode, _ in roles.FORM_TAMBAH if kode != "ranum"]
 LABEL = dict(roles.FORM_TAMBAH)
 
 

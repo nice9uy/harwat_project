@@ -61,7 +61,7 @@
                 <tr>
                     <td class="py-2 px-4 text-slate-500 dark:text-slate-400">{{ vehicles.start_index|add:forloop.counter0 }}</td>
                     <td class="py-2 px-4 font-medium text-navy dark:text-slate-100">{{ vehicle.nopol }}</td>
-                    <td class="py-2 px-4">{{ vehicle.merek }}</td>
+                    <td class="py-2 px-4">{{ vehicle.merek }}{% if vehicle.jenis_ransus %} <span class="text-xs text-slate-500 dark:text-slate-400">({{ vehicle.get_jenis_ransus_display }})</span>{% endif %}</td>
                     <td class="py-2 px-4">{{ vehicle.no_chasis|default:"-" }}</td>
                     <td class="py-2 px-4">{{ vehicle.no_mesin|default:"-" }}</td>
                     <td class="py-2 px-4">
@@ -90,7 +90,7 @@
         {% for vehicle in vehicles %}
         <div class="bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 p-4">
             <p class="font-medium text-navy dark:text-slate-100"><span class="text-slate-400 dark:text-slate-500 font-normal">{{ vehicles.start_index|add:forloop.counter0 }}.</span> {{ vehicle.nopol }}</p>
-            <p class="text-sm text-slate-500 dark:text-slate-400">{{ vehicle.merek }}</p>
+            <p class="text-sm text-slate-500 dark:text-slate-400">{{ vehicle.merek }}{% if vehicle.jenis_ransus %} ({{ vehicle.get_jenis_ransus_display }}){% endif %}</p>
             <dl class="mt-3 grid grid-cols-2 gap-x-3 gap-y-1 text-sm">
                 <dt class="text-slate-400 dark:text-slate-500">No. Chasis</dt>
                 <dd class="text-right truncate">{{ vehicle.no_chasis|default:"-" }}</dd>

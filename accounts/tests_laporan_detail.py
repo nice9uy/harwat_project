@@ -256,7 +256,7 @@ class QrLaporanTests(TestCase):
 
 
 class LaporanFilterSatuanTests(TestCase):
-    """The vehicle reports and Laporan Rusak have no Satuan filter (their Satuan column stays)."""
+    """The vehicle reports and Laporan Rusak: a Satuan filter, for a superuser only."""
 
     def setUp(self):
         from accounts.models import PemeriksaanGolonganB, PemeriksaanGolonganBItem, PerbaikanGolonganB, Satuan
@@ -277,13 +277,29 @@ class LaporanFilterSatuanTests(TestCase):
             item = PemeriksaanGolonganBItem.objects.create(pemeriksaan=periksa, nomor=1, nama_alat="Motor", kondisi="RR")
             PerbaikanGolonganB.objects.create(teknisi=orang, item=item, kondisi="B")
 
-    def test_reports_have_no_satuan_filter(self):
-        for nama in (
-            "accounts:laporan_pemeriksaan", "accounts:laporan_perbaikan", "accounts:laporan_penambahan",
-            "accounts:laporan_rusak",
-        ):
-            self.assertNotContains(self.client.get(reverse(nama)), 'name="satuan"', msg_prefix=nama)
-        self.assertNotContains(self.client.get(reverse("accounts:laporan_rusak"), {"tab": "sparepart"}), 'name="satuan"')
+    LAPORAN = (
+        ("accounts:laporan_pemeriksaan", {}), ("accounts:laporan_perbaikan", {}), ("accounts:laporan_penambahan", {}),
+        ("accounts:laporan_rusak", {}), ("accounts:laporan_rusak", {"tab": "sparepart"}),
+    )
+
+    def test_a_superuser_gets_the_filter_between_the_dates_and_terapkan(self):
+        for nama, tab in self.LAPORAN:
+            html = self.client.get(reverse(nama), tab).content.decode()
+            self.assertLess(html.index('name="sampai"'), html.index('name="satuan"'), nama)
+            self.assertLess(html.index('name="satuan"'), html.index(">Terapkan<"), nama)
+
+    def test_it_narrows_the_report(self):
+        for nama in ("accounts:laporan_pemeriksaan", "accounts:laporan_perbaikan", "accounts:laporan_penambahan"):
+            alfa = self.client.get(reverse(nama), {"satuan": self.satuan["Alfa"].uuid})
+            self.assertContains(alfa, "B 1 ALFA", msg_prefix=nama)
+            self.assertNotContains(alfa, "B 1 BRAVO", msg_prefix=nama)
+
+    def test_nobody_else_gets_it(self):
+        admin = User.objects.create_user(username="admin1", password="rahasia-123")
+        admin.groups.add(Group.objects.get(name="Admin"))
+        self.client.login(username="admin1", password="rahasia-123")
+        for nama, tab in self.LAPORAN:
+            self.assertNotContains(self.client.get(reverse(nama), tab), 'name="satuan"', msg_prefix=nama)
 
     def test_reports_filter_by_date_between_golongan_and_terapkan(self):
         import datetime
@@ -313,21 +329,28 @@ class LaporanFilterSatuanTests(TestCase):
                 semua.context["total"], nama,
             )
 
-    def test_reports_open_on_today(self):
+    def test_reports_open_on_today_but_on_everything_for_a_superuser(self):
         import datetime
 
         from django.utils import timezone
 
         hari_ini = timezone.localdate()
         Vehicle.objects.filter(nopol="B 1 BRAVO").update(dibuat_pada=timezone.now() - datetime.timedelta(days=3))
+        url = reverse("accounts:laporan_penambahan")
+        # A superuser: every date, the fields left empty.
+        semua = self.client.get(url)
+        self.assertEqual((semua.context["f"]["dari"], semua.context["f"]["sampai"]), (None, None))
+        self.assertContains(semua, "B 1 BRAVO")
+        # Anyone else: today; the vehicle added 3 days ago shows once the dates are emptied.
+        admin = User.objects.create_user(username="admin1", password="rahasia-123")
+        admin.groups.add(Group.objects.get(name="Admin"))
+        self.client.login(username="admin1", password="rahasia-123")
         for nama in (
             "accounts:laporan_pemeriksaan", "accounts:laporan_perbaikan", "accounts:laporan_penambahan",
             "accounts:laporan_rusak",
         ):
             f = self.client.get(reverse(nama)).context["f"]
             self.assertEqual((f["dari"], f["sampai"]), (hari_ini, hari_ini), nama)
-        # Penambahan: the vehicle added 3 days ago shows once the dates are emptied.
-        url = reverse("accounts:laporan_penambahan")
         self.assertNotContains(self.client.get(url), "B 1 BRAVO")
         self.assertContains(self.client.get(url, {"dari": "", "sampai": ""}), "B 1 BRAVO")
 

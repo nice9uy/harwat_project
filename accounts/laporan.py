@@ -43,9 +43,11 @@ def _satuan(raw):
 
 def _filter(request, hari_ini=False):
     """The report's filter from the query string. ``hari_ini``: opened without
-    Dari/Sampai tanggal, both start on today (emptied and applied: no date limit)."""
+    Dari/Sampai tanggal, both start on today (emptied and applied: no date
+    limit); a superuser's report opens on everything, of every team and matra."""
     grup = request.GET.get("golongan", "")
-    bawaan = timezone.localdate() if hari_ini and "dari" not in request.GET and "sampai" not in request.GET else None
+    tanpa_tanggal = "dari" not in request.GET and "sampai" not in request.GET
+    bawaan = timezone.localdate() if hari_ini and tanpa_tanggal and not request.user.is_superuser else None
     return {
         "dari": _tanggal(request.GET.get("dari")) or bawaan,
         "sampai": _tanggal(request.GET.get("sampai")) or bawaan,
@@ -254,7 +256,7 @@ def _laporan_per_kendaraan(request, judul, kendaraan, detail, nama_file, jenis, 
     the first column. ``satuan``: vehicle -> the unit
     for a Satuan column (none without it). ``ekspor_qr``: show the QR Code
     column and offer the QR codes as a Word document (Laporan Penambahan only).
-    None of these reports has a Satuan filter."""
+    Their Satuan filter is for a superuser only."""
     from .laporan_hapus import boleh_hapus
 
     f = _filter(request, hari_ini=True)
@@ -285,6 +287,7 @@ def _laporan_per_kendaraan(request, judul, kendaraan, detail, nama_file, jenis, 
     return _render(
         request, "accounts/laporan_tabel.html", judul, header, rows, f, nama_file,
         tautan=tautan, kolom_tanggal=1, kolom_utama=2, pakai_cari=True, pdf_tabel=True,
+        pakai_satuan=request.user.is_superuser,
         # Laporan Pemeriksaan, Perbaikan and Penambahan have no Excel download.
         pakai_excel=False, pakai_hapus=pakai_hapus, pakai_qr=ekspor_qr, pakai_ekspor_qr=ekspor_qr,
         tab=tab,
@@ -495,6 +498,7 @@ def _laporan_sparepart_rusak(request, f):
         request, "accounts/laporan_tabel.html", JUDUL_RUSAK,
         ["Sparepart / Komponen", "No. Registrasi", "Merk/Type", "Golongan", "Satuan", "Sumber", "Tanggal", "Oleh", "Keterangan"],
         rows, f, "laporan-sparepart-rusak.xlsx", kolom_tanggal=7, kolom_utama=1, pakai_cari=True, pdf_tabel=True,
+        pakai_satuan=request.user.is_superuser,
         tab=TAB_RUSAK,
     )
 

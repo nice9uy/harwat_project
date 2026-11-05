@@ -11,7 +11,7 @@ class VehiclePhotoInline(admin.TabularInline):
 @admin.register(Vehicle)
 class VehicleAdmin(admin.ModelAdmin):
     list_display = ["nopol", "group_kendaraan", "merek", "no_chasis", "no_mesin", "kepemilikan", "matra", "status"]
-    list_filter = ["group_kendaraan", "matra", "kepemilikan", "status", "jenis"]
+    list_filter = ["group_kendaraan", "jenis_ransus", "matra", "kepemilikan", "status", "jenis"]
     search_fields = ["nopol", "merek", "no_chasis", "no_mesin"]
     raw_id_fields = ["ditambahkan_oleh", "penambah"]
     inlines = [VehiclePhotoInline]

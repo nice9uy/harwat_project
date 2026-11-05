@@ -386,3 +386,225 @@ PERALATAN_RANSUS = [
 BAGIAN_RANSUS = [("I", "Peralatan", [("", "", PERALATAN_RANSUS)])]
 
 RANSUS_BAB, KOMPONEN_RANSUS_BERNOMOR = _diesel_bernomor(BAGIAN_RANSUS)
+
+# --- RANSUS kinds with a paper form of their own (Ambulan, Eskavator, Pemadam) ---
+# Each part is (name, Sat, Jumlah Riil) as printed on the form; the inspector
+# fills in Jumlah Nyata. Kondisi as RANSUS (B, RR, RB, ADA, TA).
+
+
+def _dengan_bawaan(bagian):
+    """Like _diesel_bernomor, plus part number -> [Sat, Jumlah Riil], filled
+    in on the checklist (still editable)."""
+    bab, bernomor = _diesel_bernomor([
+        (b, judul, [(huruf, sistem, [nama for nama, _, _ in alat]) for huruf, sistem, alat in sistem_list])
+        for b, judul, sistem_list in bagian
+    ])
+    bawaan = [isi for _, _, sistem_list in bagian for _, _, alat in sistem_list for _, *isi in alat]
+    return bab, bernomor, dict(zip((nomor for nomor, _ in bernomor), bawaan))
+
+
+_AMBULAN = [
+    ("I", "Kendaraan & Mesin (Vehicle System)", [
+        ("A", "Mesin & Kaki-Kaki", [
+            ("Engine System, Oli & Pendingin Radiator", "Set", 1),
+            ("Sistem Rem (Kaki & Tangan) & ABS", "Set", 1),
+            ("Sistem Kemudi (Power Steering) & Suspensi", "Set", 1),
+            ("Ban Utama, Ban Cadangan & Ganjal Ban", "Set", 5),
+            ("Accu Dual Battery System (Chassis & Medis)", "Set", 2),
+            ("Dongkrak, Kunci Roda & Toolkit Kendaraan", "Set", 1),
+        ]),
+        ("B", "Kelengkapan Darurat Kendaraan", [
+            ("Lampu Strobo / Lightbar & Sirine Multi-Tone", "Set", 1),
+            ("Lampu Sorot Samping & Belakang (Search Light)", "Set", 1),
+            ("APAR Powder 2 kg / 3 kg", "Buah", 2),
+            ("Traffic Cone & Segitiga Pengaman", "Set", 2),
+        ]),
+    ]),
+    ("II", "Peralatan Medis & Pasien (Medical Equipment)", [
+        ("A", "Alat Evakuasi & Transportasi Pasien", [
+            ("Brancard Utama (Main Roll-in Stretcher)", "Set", 1),
+            ("Foldable Stretcher (Tandu Lipat) / Scope Stretcher", "Buah", 1),
+            ("Spine Board & Head Immobilizer", "Set", 1),
+            ("Kursi Roda Evakuasi (Stair Chair)", "Buah", 1),
+        ]),
+        ("B", "Peralatan Resusitasi & Oksigen", [
+            ("Tabung Oksigen Utama (Fixed) + Flowmeter", "Set", 1),
+            ("Tabung Oksigen Portable + Regulator", "Set", 1),
+            ("Suction Pump Unit (Fixed / Portable)", "Set", 1),
+            ("Resuscitator / Bag Valve Mask (BVM) Dewasa", "Set", 2),
+            ("Defibrillator / AED (Automated Ext. Defibrillator)", "Set", 1),
+        ]),
+        ("C", "Kabin Medis & Diagnostik", [
+            ("Tensimeter Tembok / Digital & Stetoskop", "Set", 1),
+            ("Pulse Oximeter & Thermometer Digital", "Set", 1),
+            ("Inverter Listrik 220V & Colokan Medis", "Set", 1),
+            ("Lampu Tindakan / Examination Light Kabin", "Set", 1),
+            ("Gantungan Infus (Infusion Hanger)", "Buah", 2),
+            ("Tas P3K Emergency (Emergency Kit Bag)", "Set", 1),
+            ("Wastafel / Sanitizer & Tempat Sampah Medis", "Set", 1),
+        ]),
+    ]),
+]
+AMBULAN_BAB, KOMPONEN_AMBULAN_BERNOMOR, AMBULAN_BAWAAN = _dengan_bawaan(_AMBULAN)
+
+_ESKAVATOR = [
+    ("I", "Engine & Power Plant System", [
+        ("A", "Engine & Cooling System", [
+            ("Block Mesin & Cylinder Head Assembly", "Set", 1),
+            ("Stik Penduga Oli Mesin & Carter", "Buah", 1),
+            ("Radiator, Fan Belt & Water Pump", "Set", 1),
+            ("Air Cleaner Filter & Hose Intake System", "Set", 1),
+            ("Fuel Filter & Water Separator System", "Set", 1),
+            ("Exhaust System & Muffler", "Set", 1),
+        ]),
+    ]),
+    ("II", "Hydraulic & Attachment System", [
+        ("A", "Hydraulic Components", [
+            ("Main Hydraulic Pump & Control Valve", "Set", 1),
+            ("Hydraulic Cylinder (Boom, Arm, Bucket)", "Set", 3),
+            ("Hose & Pipe Hydraulic Pressure High/Low", "Set", 1),
+            ("Tangki Oli Hidrolik & Level Indicator", "Buah", 1),
+            ("Swing Motor & Reduction Gearbox", "Set", 1),
+        ]),
+        ("B", "Attachment & Work Equipment", [
+            ("Boom Assembly & Pin Bushing", "Set", 1),
+            ("Arm Assembly & Pin Bushing", "Set", 1),
+            ("Bucket Standard & Bucket Teeth / Adapter", "Set", 1),
+            ("Quick Coupler System", "Set", 1),
+        ]),
+    ]),
+    ("III", "Undercarriage & Cabin System", [
+        ("A", "Undercarriage (Track Group)", [
+            ("Track Shoe & Track Link Assembly", "Set", 2),
+            ("Track Roller (Top & Bottom Roller)", "Set", 1),
+            ("Idler & Track Adjuster Spring", "Set", 2),
+            ("Sprocket & Travel Motor / Final Drive", "Set", 2),
+        ]),
+        ("B", "Cabin, Electrical & Safety", [
+            ("Kabin Operator, AC & Display Panel / Monitor", "Set", 1),
+            ("Joystick Lever & Pedal Control System", "Set", 1),
+            ("Accu / Baterai & Main Switch System", "Set", 2),
+            ("Lampu Kerja (Work Light) Front & Rear", "Set", 1),
+            ("Sirine, Klakson & Rotary Light Warning", "Set", 1),
+            ("APAR (Alat Pemadam Api Ringan) Kabin", "Buah", 1),
+            ("Palu Pemecah Kaca (Emergency Hammer)", "Buah", 1),
+        ]),
+    ]),
+]
+ESKAVATOR_BAB, KOMPONEN_ESKAVATOR_BERNOMOR, ESKAVATOR_BAWAAN = _dengan_bawaan(_ESKAVATOR)
+
+_PEMADAM = [
+    ("I", "Sistem Pompa & Selang Pemadam", [
+        ("A", "Selang Utama & Hisap", [
+            ('Selang Penyalur (Fire Hose) 2½" x 20 M', "Roll", 20),
+            ('Selang Penyalur (Fire Hose) 1½" x 20 M', "Roll", 6),
+            ('Selang Hisap (Suction Hose) 6" x 2.5 M', "Buah", 4),
+            ("Saringan Metal Suction Hose", "Buah", 1),
+            ("Saringan Rotan Suction Hose", "Buah", 1),
+        ]),
+        ("B", "Kunci & Adaptor Peralatan Pompa", [
+            ("Kunci Kopling Selang Hisap", "Buah", 2),
+            ("Kunci Hidran Standard", "Buah", 2),
+            ('Adaptor Kopling (Peningkat) 4" - 2.5"', "Buah", 2),
+            ('Adaptor Kopling YVH ke Machino 2.5"', "Buah", 1),
+            ('Adaptor Kopling YVH ke Machino 1.5"', "Buah", 1),
+            ('Adaptor Kopling Ulir - YVH 2.5"', "Buah", 1),
+        ]),
+        ("C", "Pipa Cabang & Nozzle Pemancar", [
+            ('Pipa Cabang (Branch Pipe) 2.5" - 2.5" - 2.5"', "Buah", 2),
+            ('Pipa Cabang (Branch Pipe) 2.5" - 1.5" - 1.5"', "Buah", 2),
+            ('Pemancar (Nozzle) Variabel 2.5" YVH', "Buah", 2),
+            ('Pemancar (Nozzle) Variabel 1.5" YVH', "Buah", 2),
+            ('Pemancar (Nozzle) Foam 2.5" YVH', "Buah", 1),
+            ('Pemancar Gambut (Piercing Nozzle) 1.5"', "Buah", 1),
+        ]),
+    ]),
+    ("II", "Peralatan Penyelamatan (Rescue) & APAR", [
+        ("A", "Alat Pemadam Api & Busa", [
+            ("APAR ABC Dry Chemical Powder (4.5 - 6 kg)", "Buah", 2),
+            ("Cairan Busa (Foam Liquid Container)", "Jeriken", 2),
+            ("Fire Blanket (Selimut Api Standard)", "Buah", 1),
+        ]),
+        ("B", "Peralatan Pernapasan & Rescue Mekanis", [
+            ("Alat Pelindung Pernapasan (SCBA Set)", "Set", 2),
+            ("Hydraulic Cutter Portable (Mesin Pemotong)", "Set", 1),
+            ("Blower Ventilator Portable", "Buah", 1),
+            ("Lampu Penerangan Portable / Floodlight", "Buah", 1),
+            ("Tas / Kotak P3K Lengkap", "Set", 1),
+        ]),
+        ("C", "Peralatan Penyelamatan Manual & Pendukung", [
+            ("Kapak Besar Damkar", "Buah", 1),
+            ("Sekop Lipat Heavy Duty", "Buah", 1),
+            ("Linggis Pemutus", "Buah", 1),
+            ("Garpu 4 Jari Damkar", "Buah", 1),
+            ("Belincong Rescue", "Buah", 1),
+            ("Ganco Rescue", "Buah", 1),
+            ("Gaetan Penarik", "Buah", 1),
+            ("Tangga Manual Operasional", "Buah", 1),
+            ("Tali Jiwa / Tali Penyelamat", "Roll", 2),
+        ]),
+    ]),
+    ("III", "Peralatan Kendaraan & Keselamatan Jalan", [
+        ("A", "Peralatan Pengaman Kendaraan & Lalu Lintas", [
+            ("Balok Pengaman Selang (Hose Bridge)", "Buah", 4),
+            ("Ganjal Ban Heavy Duty", "Buah", 4),
+            ("Klem Penutup Kebocoran Selang (Hose Bandage)", "Buah", 6),
+            ("Pengaman Lalu Lintas (Traffic Cone)", "Buah", 4),
+            ("Dongkrak Hidrolik Unit", "Buah", 1),
+            ("Toolkit Standar Kendaraan", "Set", 1),
+        ]),
+    ]),
+    ("IV", "Sistem Mesin & Power Plant (Engine)", [
+        ("A", "Engine System & Oli", [
+            ("Block Mesin & Cylinder Head Assy", "Set", 1),
+            ("Stik Penduga Oli Mesin & Carter", "Buah", 1),
+            ("Oil Filter Assembly & Pressure Gauge", "Set", 1),
+        ]),
+        ("B", "Sistem Pendingin (Cooling System)", [
+            ("Radiator Assembly & Hose Upper/Lower", "Set", 1),
+            ("Radiator Fan, Pulley & Fan Belt", "Set", 1),
+            ("Water Pump & Thermostat System", "Set", 1),
+        ]),
+        ("C", "Sistem Bahan Bakar & Pembuangan", [
+            ("Fuel Tank, Tutup & Hose Fuel Filter", "Set", 1),
+            ("Injection Pump / Carburator Assy", "Set", 1),
+            ("Exhaust System, Muffler & Tail Pipe", "Set", 1),
+        ]),
+    ]),
+    ("V", "Sistem Transmisi & Kaki-Kaki (Power Train & Axle)", [
+        ("A", "Kopling & Transmisi", [
+            ("Master Kopling (Atas & Bawah) & Disc Clutch", "Set", 1),
+            ("Gearbox Transmisi & Tuas Gigi Percepatan", "Set", 1),
+            ("Transfer Case (4x4 System)", "Set", 1),
+        ]),
+        ("B", "Propeller Shaft & Axle", [
+            ("Propeller Shaft (Depan & Belakang)", "Set", 1),
+            ("Axle Depan & Axle Belakang Assy", "Set", 1),
+        ]),
+        ("C", "Roda, Ban & Suspensi", [
+            ("Per Leaf Spring (Depan & Belakang)", "Set", 1),
+            ("Shock Absorber & Stabilizer Bar", "Set", 1),
+            ("Ban Utama, Velg & Ban Cadangan", "Set", 7),
+        ]),
+    ]),
+    ("VI", "Sistem Kontrol, Rem & Kelistrikan", [
+        ("A", "Kemudi & Rem (Steering & Brake)", [
+            ("Steering Wheel, Power Steering Pump & Oil Tank", "Set", 1),
+            ("Pedal Rem, Master Rem Atas/Bawah & Booster", "Set", 1),
+        ]),
+        ("B", "Kelistrikan & Penerangan (Electrical)", [
+            ("Alternator, Regulator & Motor Starter", "Set", 1),
+            ("Aki / Battery 12V/24V & Kabel Terminal", "Set", 2),
+            ("Lampu Utama (Headlamp), Stop Lamp & Turn Signal", "Set", 1),
+            ("Rotary Light, Siren System & Horn", "Set", 1),
+            ("Dashboard Indicators (Speedo, Fuel, Temp, Oil)", "Set", 1),
+            ("Wiper Motor, Arm & Blade System", "Set", 1),
+        ]),
+        ("C", "Bodi, Kabin & Kaca (Body & Cabin)", [
+            ("Rangka Chassis, Kap Mesin & Bemper", "Set", 1),
+            ("Kabin Operator, Jok & Kaca Spion (Dalam/Luar)", "Set", 1),
+            ("Kaca Depan & Kaca Pintu (Power Window)", "Set", 1),
+        ]),
+    ]),
+]
+PEMADAM_BAB, KOMPONEN_PEMADAM_BERNOMOR, PEMADAM_BAWAAN = _dengan_bawaan(_PEMADAM)

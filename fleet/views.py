@@ -91,7 +91,10 @@ def vehicle_create(request):
     if pakai_biodata:
         laporan_penambah = Laporan.objects.filter(akun=request.user).order_by("-dibuat_pada").first()
     if request.method == "POST":
-        form = VehicleForm(request.POST, request.FILES)
+        form = VehicleForm(
+            request.POST, request.FILES, initial={"group_kendaraan": _group(request)},
+            group_boleh=roles.form_tambah_boleh(request.user),
+        )
         form.instance.group_kendaraan = _group(request)
         form.instance.ditambahkan_oleh = request.user
         form.instance.matra = _matra(request)
@@ -110,7 +113,10 @@ def vehicle_create(request):
                 return _htmx_redirect(target)
             return redirect(target)
     else:
-        form = VehicleForm()
+        form = VehicleForm(
+            initial={"group_kendaraan": _group(request), "jenis_ransus": request.GET.get("jenis", "")},
+            group_boleh=roles.form_tambah_boleh(request.user),
+        )
         if pakai_biodata:
             # Shown on the member's Status menu until the vehicle is saved or cancelled.
             status.mulai(
@@ -206,6 +212,8 @@ def vehicle_qr_modal(request, uid):
 @login_required
 def vehicle_lookup(request):
     """Vehicle details for a scanned QR code, looked up by No. Registrasi."""
+    from accounts import golongan  # accounts depends on fleet, not the other way round
+
     vehicle = Vehicle.objects.filter(nopol=request.GET.get("nopol", "").strip()).first()
     if vehicle is None:
         return JsonResponse({"error": "Kendaraan tidak ditemukan."}, status=404)
@@ -217,6 +225,8 @@ def vehicle_lookup(request):
         "no_mesin": vehicle.no_mesin,
         "group_kendaraan": vehicle.get_group_kendaraan_display(),
         "group_kode": vehicle.group_kendaraan,
+        # The checklist to load: a kind with its own paper form (Ambulan) has its own.
+        "form_kode": golongan.kode_form(vehicle),
     })
 
 

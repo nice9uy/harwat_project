@@ -577,9 +577,9 @@ class FormTambahViewTests(TestCase):
         self.assertContains(response, "Form Tambah")
         self.assertContains(response, '<nav aria-label="Breadcrumb"')
         self.assertContains(response, "Tambah Kendaraan")
-        self.assertContains(response, 'type="radio" name="golongan" value="B"')
-        self.assertContains(response, 'Golongan "B"')
-        for kode, label in (("bermotor", "Motor"), ("diesel", "Kendaraan Diesel")):
+        self.assertContains(response, '<option value="B">Golongan "B"</option>')
+        self.assertContains(response, '<option value="bermotor">Motor</option>')
+        for kode, label in (("ranum", "RANUM"), ("diesel", "Kendaraan Diesel")):
             self.assertContains(response, f'type="radio" name="golongan" value="{kode}"')
             self.assertContains(response, label)
         # Prefixed: they are posted together with the vehicle form, which has its own "foto".

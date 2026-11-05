@@ -49,10 +49,35 @@ class VehicleForm(forms.ModelForm):
 
     class Meta:
         model = Vehicle
-        fields = ["nopol", "merek", "no_chasis", "no_mesin", "kepemilikan"]
+        fields = ["nopol", "merek", "no_chasis", "no_mesin", "group_kendaraan", "jenis_ransus", "kepemilikan"]
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, group_boleh=None, **kwargs):
+        """``group_boleh``: the groups this user may add (Form Group), when adding."""
         super().__init__(*args, **kwargs)
+        # Only RANUM has groups under it: any other vehicle stays in the group
+        # the form was opened on, with nothing to pick.
+        group = self.instance.group_kendaraan if self.instance.pk else self.initial.get("group_kendaraan", self.instance.group_kendaraan)
+        self.pakai_group = group == Vehicle.GroupKendaraan.RANUM or group in Vehicle.ANAK_RANUM
+        if self.pakai_group:
+            grup = self.fields["group_kendaraan"]
+            grup.label = "Group Kendaraan"
+            grup.required = False  # left out: the one the form was opened on (clean_group_kendaraan)
+            grup.choices = self._pilihan_group(group_boleh, group)
+            # A group has its own inspection tables: a vehicle with inspections stays in it.
+            self.group_terkunci = bool(self.instance.pk) and self._punya_pemeriksaan()
+            grup.disabled = self.group_terkunci
+        else:
+            del self.fields["group_kendaraan"]
+        self.pakai_jenis_ransus = group == Vehicle.GroupKendaraan.RANSUS
+        if self.pakai_jenis_ransus:
+            jenis = self.fields["jenis_ransus"]
+            jenis.label = "Group Kendaraan"
+            jenis.choices = [("", "— Pilih jenis RANSUS —"), *Vehicle.JenisRansus.choices]
+            # A RANSUS vehicle from before stays editable without one.
+            jenis.required = not self.instance.pk
+            jenis.error_messages["required"] = "Pilih jenis RANSUS."
+        else:
+            del self.fields["jenis_ransus"]
         for name, field in self.fields.items():
             field.widget.attrs["class"] = FILE_INPUT_CLASSES if name == "foto" else TEXT_INPUT_CLASSES
         self.fields["nopol"].widget.attrs["placeholder"] = "B 9021 XY"
@@ -65,6 +90,19 @@ class VehicleForm(forms.ModelForm):
         # Typed and stored in capitals (see _clean_kapital).
         for name in self.KAPITAL:
             self.fields[name].widget.attrs["class"] += " uppercase"
+
+    def _pilihan_group(self, group_boleh, group):
+        """RANUM's children. RANUM itself can't be picked: a vehicle stored as
+        RANUM keeps it, and a form opened on the RANUM tab starts empty so that
+        a child has to be chosen."""
+        pilihan = [
+            (kode.value, kode.label) for kode in Vehicle.ANAK_RANUM
+            if group_boleh is None or kode in group_boleh
+        ]
+        if group == Vehicle.GroupKendaraan.RANUM:
+            awal = ("ranum", "RANUM") if self.instance.pk else ("", "— Pilih jenis RANUM —")
+            pilihan.insert(0, awal)
+        return pilihan
 
     KAPITAL = ("nopol", "merek", "no_chasis", "no_mesin")
 
@@ -90,6 +128,17 @@ class VehicleForm(forms.ModelForm):
             {"nomor": i, "label": label, "foto": lama[i - 1] if i <= len(lama) else None}
             for i, label in enumerate(SISI_FOTO, 1)
         ]
+
+    def _punya_pemeriksaan(self):
+        from accounts.golongan import GOLONGAN  # accounts depends on fleet, not the other way round
+
+        return any(getattr(self.instance, cfg.relasi).exists() for cfg in GOLONGAN.values())
+
+    def clean_group_kendaraan(self):
+        group = self.cleaned_data.get("group_kendaraan") or self.instance.group_kendaraan
+        if group == Vehicle.GroupKendaraan.RANUM and not self.instance.pk:
+            raise forms.ValidationError("Pilih jenis RANUM.")
+        return group
 
     def clean_foto(self):
         files = self.cleaned_data["foto"]

@@ -59,19 +59,35 @@
     <div x-show="tab === 'kendaraan' && matra === 'darat'"{% if matra_awal != "darat" %} x-cloak{% endif %}>
         <form id="form-tambah-biodata" method="post" enctype="multipart/form-data"
               x-data="{
+                  pilihan: '',
                   tambahKendaraan() {
                       if (!$refs.golongan.reportValidity()) return;
-                      const group = $root.querySelector('input[name=golongan]:checked').value;
-                      window.dispatchEvent(new CustomEvent('buka-tambah-kendaraan', { detail: { group: group, matra: matra } }));
+                      const anak = $root.querySelector('select[data-anak=' + this.pilihan + ']');
+                      if (anak && !anak.reportValidity()) return;
+                      const detail = { group: this.pilihan, jenis: '', matra: matra };
+                      if (anak) detail[anak.dataset.isi] = anak.value;
+                      window.dispatchEvent(new CustomEvent('buka-tambah-kendaraan', { detail: detail }));
                   },
               }">
             {% csrf_token %}
             <div class="max-w-md mx-auto space-y-4">
-                {% for kode, label in golongan_pilihan %}
+                {% for kode, label, isi, anak in golongan_pilihan %}
                 <label class="flex items-center gap-3 rounded-md border border-slate-300 dark:border-slate-600 px-3 py-3 text-sm text-slate-700 dark:text-slate-200 cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800">
-                    <input type="radio" name="golongan" value="{{ kode }}" required{% if forloop.first %} x-ref="golongan"{% endif %} class="h-4 w-4 border-slate-300 text-navy accent-gold focus:ring-gold dark:border-slate-600 dark:bg-slate-900">
-                    {% if kode == "B" %}Golongan "B"{% else %}{{ label }}{% endif %}
+                    <input type="radio" name="golongan" value="{{ kode }}" x-model="pilihan" required{% if forloop.first %} x-ref="golongan"{% endif %} class="h-4 w-4 border-slate-300 text-navy accent-gold focus:ring-gold dark:border-slate-600 dark:bg-slate-900">
+                    {{ label }}
                 </label>
+                {% if anak %}
+                {# No name: the choice travels on the vehicle form's URL, as ?group= or ?jenis=. #}
+                <div x-show="pilihan === '{{ kode }}'" x-cloak class="ml-7">
+                    <label for="anak-{{ kode }}" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Jenis {{ label }}</label>
+                    <select id="anak-{{ kode }}" data-anak="{{ kode }}" data-isi="{{ isi }}" :required="pilihan === '{{ kode }}'" class="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm focus:border-gold focus:outline-none focus:ring-2 focus:ring-gold/40 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+                        <option value="">— Pilih jenis {{ label }} —</option>
+                        {% for nilai, teks in anak %}
+                        <option value="{{ nilai }}">{% if nilai == "B" %}Golongan "B"{% else %}{{ teks }}{% endif %}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endif %}
                 {% endfor %}
                 <button type="button" @click="tambahKendaraan()" class="w-full rounded-md bg-blue-600 px-4 py-3 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-gold/50">
                     Lanjut
@@ -94,7 +110,7 @@
 {# Outside the page form: the vehicle form in it is a <form> of its own. #}
 <div x-data="{ modalOpen: false }"
      {% if golongan_lanjut %}x-init="$nextTick(() => window.dispatchEvent(new CustomEvent('buka-tambah-kendaraan', { detail: { group: '{{ golongan_lanjut|escapejs }}', matra: '{{ matra_awal }}' } })))"{% endif %}
-     @buka-tambah-kendaraan.window="modalOpen = true; htmx.ajax('GET', '{% url 'fleet:vehicle_create' %}?group=' + encodeURIComponent($event.detail.group) + '&matra=' + encodeURIComponent($event.detail.matra) + '&penambah=1&next={{ request.path|urlencode }}', '#vehicle-modal-body')">
+     @buka-tambah-kendaraan.window="modalOpen = true; htmx.ajax('GET', '{% url 'fleet:vehicle_create' %}?group=' + encodeURIComponent($event.detail.group) + '&jenis=' + encodeURIComponent($event.detail.jenis || '') + '&matra=' + encodeURIComponent($event.detail.matra) + '&penambah=1&next={{ request.path|urlencode }}', '#vehicle-modal-body')">
     <div x-show="modalOpen"
          x-cloak
          @click.self="modalOpen = false"

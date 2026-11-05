@@ -276,13 +276,18 @@ def form_tambah_boleh(user):
     """FORM_TAMBAH keys the user may open in Form Tambah, as set in Form
     Group: for this user, else for their Ketua Tim's team, else all of them."""
     from .models import AksesFormTambah, Anggota
+    from fleet.models import Vehicle
     semua = [kode for kode, _ in FORM_TAMBAH]
     akses = AksesFormTambah.objects.filter(user=user).values_list("form", flat=True).first()
     if akses is None:
         node = Anggota.objects.filter(user=user).first()
         if node is not None and not node.is_root():
             akses = AksesFormTambah.objects.filter(user_id=node.get_parent().user_id).values_list("form", flat=True).first()
-    return semua if akses is None else [kode for kode in semua if kode in akses]
+    if akses is None:
+        return semua
+    # RANUM is not set on its own: it is open while one of its children is.
+    ranum = any(kode in akses for kode in Vehicle.ANAK_RANUM)
+    return [kode for kode in semua if (ranum if kode == Vehicle.GroupKendaraan.RANUM else kode in akses)]
 
 
 def menus_of_view(view_name):

@@ -12,6 +12,12 @@ def kondisi_warna(kode):
 
 
 @register.filter
+def ambil(kamus, kunci):
+    """``kamus[kunci]``, or None (also when ``kamus`` is not a dict)."""
+    return kamus.get(kunci) if isinstance(kamus, dict) else None
+
+
+@register.filter
 def kondisi_warna_dipilih(kode):
     """Classes for a selected kondisi radio button."""
     return KONDISI_WARNA_DIPILIH.get(kode, "")

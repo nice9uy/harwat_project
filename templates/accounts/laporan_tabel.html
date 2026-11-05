@@ -48,7 +48,7 @@
         <div>
             <label for="satuan" class="block text-xs font-medium text-slate-600 dark:text-slate-300 mb-1">Satuan</label>
             {# Typed, with suggestions; empty means every unit. #}
-            <div class="w-64 max-w-full">
+            <div class="w-52 max-w-full">
                 {% include "_autocomplete.html" with nama="satuan" id_teks="satuan" id_opsi="opsi-satuan-filter" opsi=satuan_opsi nilai=f.satuan.uuid wajib=False label_data="satuan" placeholder="Ketik nama satuan (semua)" %}
             </div>
         </div>

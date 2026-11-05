@@ -27,6 +27,17 @@ class Vehicle(models.Model):
         RANSUS = "ransus", "RANSUS"
         RANUM = "ranum", "RANUM"
 
+    # RANUM is a parent group: a new vehicle is added as one of these children,
+    # which keep their own code, tab and inspection form.
+    ANAK_RANUM = (GroupKendaraan.GOLONGAN_B, GroupKendaraan.KENDARAAN_BERMOTOR)
+
+    # RANSUS's children are kinds of one group, not groups: they share its
+    # inspection form, tab and reports, so they are kept beside it (jenis_ransus).
+    class JenisRansus(models.TextChoices):
+        PEMADAM = "pemadam", "Pemadam"
+        ESKAVATOR = "eskavator", "Eskavator"
+        AMBULAN = "ambulan", "Ambulan"
+
     class Status(models.TextChoices):
         SIAP_PAKAI = "siap_pakai", "Siap Pakai"
         DALAM_PERBAIKAN = "dalam_perbaikan", "Dalam Perbaikan"
@@ -43,6 +54,8 @@ class Vehicle(models.Model):
         db_index=True,
         verbose_name="Group Kendaraan",
     )
+    # Empty outside RANSUS, and for RANSUS vehicles added before this column existed.
+    jenis_ransus = models.CharField(max_length=10, choices=JenisRansus.choices, blank=True, verbose_name="Jenis RANSUS")
     nopol = models.CharField(max_length=20, unique=True, verbose_name="No. Registrasi")
     # Public id used in URLs and API responses instead of the guessable pk.
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)

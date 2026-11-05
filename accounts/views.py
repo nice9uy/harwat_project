@@ -622,7 +622,7 @@ def pemeriksaan_checklist_view(request, kode):
     Loading only the scanned group's checklist keeps the page small and
     keeps other groups' same-named, required fields out of the form.
     """
-    cfg = golongan.GOLONGAN.get(kode)
+    cfg = golongan.for_kode(kode)
     if cfg is None:
         raise Http404("Form pemeriksaan untuk golongan ini belum tersedia.")
     return render(request, cfg.template, {
@@ -643,6 +643,7 @@ def pemeriksaan_checklist_view(request, kode):
         "satuan_opsi": [{"v": s.pk, "l": s.nama} for s in Satuan.objects.order_by("nama")],
         # Kendaraan Diesel and Jeep Diesel
         "diesel_bab": cfg.bab,
+        "bawaan_alat": cfg.bawaan or {},
         "ya_tidak": pemeriksaan.YA_TIDAK,
         "kondisi_ranmor": pemeriksaan.KONDISI_RANMOR,
     })
@@ -727,6 +728,22 @@ def pemeriksaan_lain_view(request, vehicle_uid):
     ]})
 
 
+def _golongan_pilihan(boleh):
+    """Form Tambah's radios: (code, label, ?param the child goes in, children).
+    RANUM's children are groups of their own, RANSUS's are kinds of RANSUS."""
+    anak = {
+        Vehicle.GroupKendaraan.RANUM: (
+            "group", [(kode.value, kode.label) for kode in Vehicle.ANAK_RANUM if kode in boleh],
+        ),
+        Vehicle.GroupKendaraan.RANSUS: ("jenis", Vehicle.JenisRansus.choices),
+    }
+    return [
+        (kode, label, *anak.get(kode, ("", [])))
+        for kode, label in Vehicle.GroupKendaraan.choices
+        if kode in boleh and kode not in Vehicle.ANAK_RANUM
+    ]
+
+
 @login_required
 def form_tambah_view(request):
     laporan_user = Laporan.objects.filter(akun=request.user).order_by("-dibuat_pada").first()
@@ -737,7 +754,7 @@ def form_tambah_view(request):
     return render(request, "accounts/form_tambah.html", {
         "golongan_lanjut": lanjut if lanjut in boleh and laporan_user else "",
         "laporan_user": laporan_user,
-        "golongan_pilihan": [c for c in Vehicle.GroupKendaraan.choices if c[0] in boleh],
+        "golongan_pilihan": _golongan_pilihan(boleh),
         "boleh_non_kendaraan": "non_kendaraan" in boleh,
         "matra_pilihan": roles.MATRA,
         # Opens on the user's own matra.

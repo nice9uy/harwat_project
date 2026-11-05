@@ -100,7 +100,7 @@ class VehicleFormTests(TestCase):
     def test_only_golongan_b_table_fields(self):
         self.assertEqual(
             list(VehicleForm().fields),
-            ["nopol", "merek", "no_chasis", "no_mesin", "kepemilikan", "foto"],
+            ["nopol", "merek", "no_chasis", "no_mesin", "group_kendaraan", "kepemilikan", "foto"],
         )
 
 
@@ -526,6 +526,70 @@ class VehicleFotoUploadTests(TestCase):
         self.client.post(url, {**data, "foto_3": _png_upload("kiri.png"), "foto_4": _png_upload("kanan.png")})
         self.assertEqual(vehicle.fotos.count(), 4)
 
+    def test_group_kendaraan_dropdown_when_adding(self):
+        form = self.client.get(reverse("fleet:vehicle_create"), {"group": "bermotor"}, HTTP_HX_REQUEST="true")
+        self.assertContains(form, "Group Kendaraan")
+        self.assertContains(form, '<option value="bermotor" selected>')
+        self.assertContains(form, '<option value="B">')
+        self.assertNotContains(form, '<option value="diesel"')
+        self.client.post(f'{reverse("fleet:vehicle_create")}?group=bermotor', {
+            "kepemilikan": "organik", "nopol": "B 7 GK", "merek": "Uji", "group_kendaraan": "B", "foto": _photos(4),
+        })
+        self.assertEqual(Vehicle.objects.get().group_kendaraan, "B")
+
+    def test_group_without_children_has_no_dropdown(self):
+        form = self.client.get(reverse("fleet:vehicle_create"), {"group": "rantis"}, HTTP_HX_REQUEST="true")
+        self.assertNotContains(form, "Group Kendaraan")
+        self.client.post(f'{reverse("fleet:vehicle_create")}?group=rantis', {
+            "kepemilikan": "organik", "nopol": "B 8 GK", "merek": "Uji", "group_kendaraan": "B", "foto": _photos(4),
+        })
+        vehicle = Vehicle.objects.get()
+        self.assertEqual(vehicle.group_kendaraan, "rantis")
+        form = self.client.get(reverse("fleet:vehicle_update", args=[vehicle.uuid]), HTTP_HX_REQUEST="true")
+        self.assertNotContains(form, "Group Kendaraan")
+
+    def test_ransus_has_a_kind_chosen(self):
+        buat = reverse("fleet:vehicle_create")
+        form = self.client.get(buat, {"group": "ransus", "jenis": "ambulan"}, HTTP_HX_REQUEST="true")
+        self.assertContains(form, '<option value="ambulan" selected>')
+        self.assertContains(form, '<option value="pemadam">')
+        self.assertNotContains(form, '<option value="B"')
+        data = {"kepemilikan": "organik", "nopol": "B 9 GK", "merek": "Uji"}
+        response = self.client.post(f"{buat}?group=ransus", {**data, "foto": _photos(4)}, HTTP_HX_REQUEST="true")
+        self.assertContains(response, "Pilih jenis RANSUS.")
+        self.assertFalse(Vehicle.objects.exists())
+        self.client.post(f"{buat}?group=ransus", {**data, "jenis_ransus": "pemadam", "foto": _photos(4)})
+        vehicle = Vehicle.objects.get()
+        self.assertEqual((vehicle.group_kendaraan, vehicle.jenis_ransus), ("ransus", "pemadam"))
+        self.assertContains(self.client.get(reverse("fleet:vehicle_list"), {"group": "ransus"}), "Pemadam")
+        # A RANSUS vehicle from before saves without one.
+        Vehicle.objects.filter(pk=vehicle.pk).update(jenis_ransus="")
+        self.client.post(reverse("fleet:vehicle_update", args=[vehicle.uuid]), {**data, "merek": "Baru"})
+        vehicle.refresh_from_db()
+        self.assertEqual(vehicle.merek, "BARU")
+
+    def test_group_kendaraan_can_be_changed_until_the_vehicle_has_inspections(self):
+        from accounts.models import Laporan, PemeriksaanGolonganB, Satuan
+
+        self._create(_photos(4))
+        vehicle = Vehicle.objects.get()
+        url = reverse("fleet:vehicle_update", args=[vehicle.uuid])
+        data = {"kepemilikan": "organik", "nopol": "B 1234 AB", "merek": "Toyota Avanza"}
+        self.client.post(url, {**data, "group_kendaraan": "bermotor"})
+        vehicle.refresh_from_db()
+        self.assertEqual(vehicle.group_kendaraan, "bermotor")
+        self.client.post(url, {**data, "group_kendaraan": "B"})
+        vehicle.refresh_from_db()
+        self.assertEqual(vehicle.group_kendaraan, "B")
+        orang = Laporan.objects.create(nip="1", nama="U", pangkat="P", jabatan="J", satuan=Satuan.objects.create(nama="S"), foto="x.jpg")
+        PemeriksaanGolonganB.objects.create(
+            pemeriksa=orang, vehicle=vehicle, pembagian_kelas="1", eselon_reparasi="1", macam_pemeriksaan="tehnis", buku_jalan="ada",
+        )
+        self.assertContains(self.client.get(url, HTTP_HX_REQUEST="true"), "sudah punya pemeriksaan")
+        self.client.post(url, {**data, "group_kendaraan": "bermotor"})
+        vehicle.refresh_from_db()
+        self.assertEqual(vehicle.group_kendaraan, "B")
+
     def test_form_posts_as_multipart_for_htmx(self):
         response = self.client.get(reverse("fleet:vehicle_create"), HTTP_HX_REQUEST="true")
         self.assertContains(response, 'hx-encoding="multipart/form-data"')
@@ -614,6 +678,7 @@ class VehicleLookupTests(TestCase):
             "no_mesin": "W04DTR456",
             "group_kendaraan": "Golongan B",
             "group_kode": "B",
+            "form_kode": "B",
         })
 
     def test_unknown_nopol_returns_404(self):
@@ -793,6 +858,19 @@ class RanpurRantisTests(TestCase):
         self.assertContains(ranpur, "RP 01")
         self.assertNotContains(ranpur, "RT 01")
         self.assertContains(self.client.get(daftar, {"group": "rantis"}), "RT 01")
+
+    def test_ranum_has_children_not_its_own_vehicles(self):
+        buat = reverse("fleet:vehicle_create")
+        self.assertNotContains(self.client.get(f"{buat}?group=B"), '<option value="ranum"')
+        # From the RANUM tab a child has to be chosen.
+        self.assertContains(self.client.get(f"{buat}?group=ranum"), "Pilih jenis RANUM")
+        form = VehicleForm({"nopol": "RN 01", "merek": "Uji", "kepemilikan": "organik"}, initial={"group_kendaraan": "ranum"})
+        form.instance.group_kendaraan = "ranum"
+        self.assertFalse(form.is_valid())
+        self.assertIn("group_kendaraan", form.errors)
+        # A vehicle stored as RANUM before keeps it.
+        lama = Vehicle.objects.create(nopol="RN 02", merek="Lama", group_kendaraan="ranum")
+        self.assertIn(("ranum", "RANUM"), VehicleForm(instance=lama).fields["group_kendaraan"].choices)
 
     def test_can_be_added_from_their_tab_and_form_tambah(self):
         self.assertEqual(self.client.get(reverse("fleet:vehicle_create") + "?group=rantis").status_code, 200)

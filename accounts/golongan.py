@@ -4,13 +4,16 @@ Each vehicle group has its own paper form, so its own inspection, item
 and repair models; views look the group's entry up here instead of
 hard-coding Golongan B.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from fleet.models import Vehicle
 
 from . import pemeriksaan as checklist
 from .forms import (
+    PemeriksaanAmbulanForm,
     PemeriksaanBermotorForm,
+    PemeriksaanEskavatorForm,
+    PemeriksaanPemadamForm,
     PemeriksaanDieselForm,
     PemeriksaanGolonganBForm,
     PemeriksaanJeepDieselForm,
@@ -54,6 +57,8 @@ class Golongan:
     pakai_satuan: bool = False  # Sat / Jumlah Riil / Jumlah Nyata columns (diesel)
     # Chapters > systems > parts of the diesel-style checklists (their template).
     bab: tuple = ()
+    # Part number -> (Sat, Jumlah Riil) printed on the paper form.
+    bawaan: dict = None
 
 
 GOLONGAN = {
@@ -128,8 +133,37 @@ GOLONGAN = {
 }
 
 
+# A kind of a group with a paper form of its own: the group's tables, another
+# equipment list. Keyed by its code, which the checklist URL takes too.
+FORM_JENIS = {
+    Vehicle.JenisRansus.AMBULAN: replace(
+        GOLONGAN[Vehicle.GroupKendaraan.RANSUS],
+        form=PemeriksaanAmbulanForm, bab=tuple(checklist.AMBULAN_BAB), bawaan=checklist.AMBULAN_BAWAAN,
+    ),
+    Vehicle.JenisRansus.ESKAVATOR: replace(
+        GOLONGAN[Vehicle.GroupKendaraan.RANSUS],
+        form=PemeriksaanEskavatorForm, bab=tuple(checklist.ESKAVATOR_BAB), bawaan=checklist.ESKAVATOR_BAWAAN,
+    ),
+    Vehicle.JenisRansus.PEMADAM: replace(
+        GOLONGAN[Vehicle.GroupKendaraan.RANSUS],
+        form=PemeriksaanPemadamForm, bab=tuple(checklist.PEMADAM_BAB), bawaan=checklist.PEMADAM_BAWAAN,
+    ),
+}
+
+
+def kode_form(vehicle):
+    """Code of the checklist a vehicle is inspected with: its kind's, else its group's."""
+    if vehicle.group_kendaraan == Vehicle.GroupKendaraan.RANSUS and vehicle.jenis_ransus in FORM_JENIS:
+        return vehicle.jenis_ransus
+    return vehicle.group_kendaraan
+
+
+def for_kode(kode):
+    return GOLONGAN.get(kode) or FORM_JENIS.get(kode)
+
+
 def for_vehicle(vehicle):
-    return GOLONGAN.get(vehicle.group_kendaraan) if vehicle is not None else None
+    return for_kode(kode_form(vehicle)) if vehicle is not None else None
 
 
 # The inspector's Kesimpulan is the vehicle's status on the dashboard cards.
