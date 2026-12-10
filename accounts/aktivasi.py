@@ -52,11 +52,17 @@ def jumlah_menunggu_matra(matra):
     """Sign-ups waiting for activation in ``matra`` ("" for all)."""
     from .daftar import menunggu_aktivasi
 
-    ids = list(menunggu_aktivasi().values_list("pk", flat=True))
-    if not matra or not ids:
-        return len(ids)
-    matra_per_akun = dashboard._matra_pengguna()
-    return sum(1 for pk in ids if matra_per_akun.get(pk, "") == matra)
+    # On every page an Admin opens (the menu badge): only the sign-ups' own
+    # matra is read. A sign-up has one (accounts.daftar); every user's is
+    # worked out (_matra_pengguna) only for one that somehow lacks it.
+    sendiri = dict(menunggu_aktivasi().values_list("pk", "publik__matra"))
+    if not matra or not sendiri:
+        return len(sendiri)
+    tanpa = [pk for pk, m in sendiri.items() if not m]
+    if tanpa:
+        warisan = dashboard._matra_pengguna()
+        sendiri.update({pk: warisan.get(pk, "") for pk in tanpa})
+    return sum(1 for m in sendiri.values() if m == matra)
 
 
 @login_required
@@ -103,7 +109,7 @@ def aktivasi_ketua_tim_ubah(request, user_uid):
     if matra_admin and dashboard._matra_pengguna().get(target.pk, "") != matra_admin:
         return HttpResponse(status=403)
     if request.method == "POST":
-        target.is_active = not target.is_active
+        target.is_active = roles.status_aktif_tujuan(request, target)
         target.save(update_fields=["is_active"])
         # A Ketua Tim who signed up themselves (accounts.daftar) has no Admin
         # yet: the Admin switching them on takes them under their wing.

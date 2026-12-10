@@ -385,6 +385,20 @@ class Anggota(MP_Node):
     def __str__(self):
         return self.user.username
 
+    @classmethod
+    def tambah_ketua(cls, **kwargs):
+        """add_root(), safe when two Ketua Tim are added at once (two sign-ups
+        on the public Daftar form): treebeard picks the next root path
+        without a lock, so both may pick the same one. The unique path turns
+        the second away and it picks again, now seeing the first."""
+        for sisa in range(4, -1, -1):
+            try:
+                with transaction.atomic():
+                    return cls.add_root(**kwargs)
+            except IntegrityError:
+                if not sisa:
+                    raise
+
 
 
 class PemeriksaanDiesel(models.Model):
@@ -1049,6 +1063,21 @@ class PekerjaanAktif(models.Model):
     class Meta:
         verbose_name = "Pekerjaan Aktif"
         verbose_name_plural = "Pekerjaan Aktif"
+        # One row per piece of work: two requests starting the same one at
+        # once (status.mulai's update_or_create) can't leave two behind,
+        # which made every later update_or_create fail. An addition has no
+        # vehicle, and NULLs never clash in a plain unique constraint, so it
+        # has its own.
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "jenis", "vehicle"], condition=models.Q(vehicle__isnull=False),
+                name="unique_pekerjaan_aktif_kendaraan",
+            ),
+            models.UniqueConstraint(
+                fields=["user", "jenis"], condition=models.Q(vehicle__isnull=True),
+                name="unique_pekerjaan_aktif_tanpa_kendaraan",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.user.username} — {self.get_jenis_display()}"

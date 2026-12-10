@@ -46,7 +46,7 @@ def login_view(request):
 
     if request.method == "POST":
         username = request.POST.get("username", "")
-        menit = batas_login.menit_terkunci(request, username)
+        menit = batas_login.mulai_percobaan(request, username)
         if menit:
             # Too many wrong passwords: refused without checking this one.
             form = LoginForm(request, initial={"username": username})
@@ -57,7 +57,7 @@ def login_view(request):
         if form.is_valid():
             user = form.get_user()
             auth_login(request, user)
-            batas_login.catat_berhasil(username)
+            batas_login.catat_berhasil(request, username)
             request.session.set_expiry(1209600 if form.cleaned_data.get("remember_me") else 0)
             # Still on the default password: changed before anything else
             # (accounts.middleware.WajibGantiPasswordMiddleware).
@@ -499,11 +499,9 @@ def anggota_tim_vpn_hapus_view(request, user_uid):
             messages.error(request, "Kode verifikasi salah.")
             return redirect("accounts:anggota_tim")
         del request.session[session_key]
-        with transaction.atomic():
-            # Delete the tree node through treebeard so the parent's child count stays right.
-            if node is not None:
-                node.delete()
-            target.delete()
+        if not _hapus_akun(target, node):
+            messages.error(request, f"Ketua Tim {target.username} masih punya anggota. Hapus atau pindahkan anggotanya dulu.")
+            return redirect("accounts:anggota_tim")
         messages.success(request, f"VPN dan akun {target.username} berhasil dihapus.")
         return redirect("accounts:anggota_tim")
     kode = "".join(secrets.choice(string.digits) for _ in range(6))
@@ -524,7 +522,7 @@ def anggota_tim_aktif_view(request, user_uid):
     ):
         return HttpResponse(status=403)
     if request.method == "POST":
-        target.is_active = not target.is_active
+        target.is_active = roles.status_aktif_tujuan(request, target)
         target.save(update_fields=["is_active"])
         messages.success(request, f"User {target.username} {'diaktifkan' if target.is_active else 'dinonaktifkan'}.")
         return redirect("accounts:anggota_tim")
@@ -558,6 +556,11 @@ def _new_captcha_code():
     return "".join(secrets.choice(CAPTCHA_ALPHABET) for _ in range(6))
 
 
+# The same inspector inspecting the same vehicle again within this many
+# seconds is Simpan sent twice, not a second inspection.
+SIMPAN_GANDA_DETIK = 120
+
+
 @login_required
 def laporan_view(request):
     laporan_user = Laporan.objects.filter(akun=request.user).order_by("-dibuat_pada").first()
@@ -585,19 +588,35 @@ def laporan_view(request):
         pemeriksaan_form = golongan_cfg.form(request.POST, request.FILES)
 
         if captcha_ok and laporan_user and pemeriksaan_form.is_valid():
+            # Photos are shrunk before the transaction: up to four per part
+            # would otherwise hold the database lock (SQLite) or a pooled
+            # connection (PgBouncer) for as long as the encoding takes.
+            hasil = pemeriksaan_form.save(commit=False)
+            hasil.pemeriksa = laporan_user
+            items = [
+                {**item, "fotos": [compress_photo(f) for f in item["fotos"]]}
+                for item in pemeriksaan_form.cleaned_items
+            ]
             with transaction.atomic():
-                hasil = pemeriksaan_form.save(commit=False)
-                hasil.pemeriksa = laporan_user
-                hasil.save()
-                for item in pemeriksaan_form.cleaned_items:
-                    fotos = [compress_photo(f) for f in item.pop("fotos")]
-                    golongan_cfg.item_model.objects.create(
-                        pemeriksaan=hasil, **golongan_cfg.item_model.kolom_foto(fotos), **item,
-                    )
+                # Simpan sent twice (both read the captcha before either
+                # saved) must not record the inspection twice: the vehicle's
+                # row lock lets the second wait for the first, then see it.
+                Vehicle.objects.select_for_update().filter(pk=hasil.vehicle_id).first()
+                ganda = golongan_cfg.pemeriksaan_model.objects.filter(
+                    vehicle_id=hasil.vehicle_id, pemeriksa=laporan_user,
+                    dibuat_pada__gte=timezone.now() - datetime.timedelta(seconds=SIMPAN_GANDA_DETIK),
+                ).exists()
+                if not ganda:
+                    hasil.save()
+                    for item in items:
+                        fotos = item.pop("fotos")
+                        golongan_cfg.item_model.objects.create(
+                            pemeriksaan=hasil, **golongan_cfg.item_model.kolom_foto(fotos), **item,
+                        )
             # The dashboard's Siap / Rusak Ringan / Rusak Berat follow the inspection.
             golongan.perbarui_status(hasil.vehicle)
             DraftPemeriksaan.objects.filter(vehicle=hasil.vehicle, pemeriksa=request.user).delete()
-            del request.session["laporan_captcha"]
+            request.session.pop("laporan_captcha", None)
             messages.success(request, f"Pemeriksaan {hasil.vehicle.nopol} berhasil disimpan.")
             return redirect("accounts:pemeriksaan")
 
@@ -906,9 +925,15 @@ def perbaikan_view(request):
                 request.POST, request.FILES, _perlu_perbaikan(vehicle, terakhir), pemeriksaan.KONDISI_PERBAIKAN, cfg.pakai_jumlah,
             )
         if laporan_user and not errors:
+            # Shrunk before the transaction, as on Form Pemeriksaan.
+            for entry in entries:
+                entry["fotos"] = [compress_photo(f) for f in entry["fotos"]]
             with transaction.atomic():
                 # Simpan sent twice (a second click while the photos upload)
-                # must not record the same repair twice.
+                # must not record the same repair twice. The vehicle's row
+                # lock makes the second send wait for the first and see it
+                # (without it both pass the check below on PostgreSQL).
+                Vehicle.objects.select_for_update().filter(pk=vehicle.pk).first()
                 baru_saja = timezone.now() - datetime.timedelta(seconds=PERBAIKAN_GANDA_DETIK)
                 for entry in entries:
                     if cfg.perbaikan_model.objects.filter(
@@ -916,7 +941,7 @@ def perbaikan_view(request):
                         keterangan=entry["keterangan"], dibuat_pada__gte=baru_saja,
                     ).exists():
                         continue
-                    fotos = [compress_photo(f) for f in entry.pop("fotos")]
+                    fotos = entry.pop("fotos")
                     cfg.perbaikan_model.objects.create(
                         teknisi=laporan_user, **cfg.perbaikan_model.kolom_foto(fotos), **entry,
                     )
@@ -1142,11 +1167,9 @@ def user_delete(request, uid):
             messages.error(request, "Kode verifikasi salah.")
             return redirect("accounts:pengaturan")
         del request.session[session_key]
-        with transaction.atomic():
-            # Delete the tree node through treebeard so the parent's child count stays right.
-            if node is not None:
-                node.delete()
-            akun.delete()
+        if not _hapus_akun(akun, node):
+            messages.error(request, f"Ketua Tim {akun.username} masih punya anggota. Hapus atau pindahkan anggotanya dulu.")
+            return redirect("accounts:pengaturan")
         messages.success(request, f"User {akun.username} berhasil dihapus.")
         return redirect("accounts:pengaturan")
     kode = "".join(secrets.choice(string.digits) for _ in range(6))
@@ -1156,6 +1179,25 @@ def user_delete(request, uid):
         "keanggotaan": keanggotaan_label(akun),
         "captcha_kode": kode,
     })
+
+
+def _hapus_akun(akun, node):
+    """Delete an account and its place in the team tree; False (nothing
+    deleted) when its node has members after all.
+
+    The confirmation checked for members, but one may have been added since:
+    treebeard deletes a node with everything under it, so the node is locked
+    (add_child locks it too) and checked again first."""
+    with transaction.atomic():
+        if node is not None:
+            node = Anggota.objects.select_for_update().filter(pk=node.pk).first()
+            if node is not None and node.numchild:
+                return False
+            # Delete the tree node through treebeard so the parent's child count stays right.
+            if node is not None:
+                node.delete()
+        akun.delete()
+    return True
 
 
 def _pemilik():

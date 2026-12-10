@@ -1,8 +1,10 @@
 """Login throttling for the web login page.
 
 After BATAS_USERNAME failed attempts on one username, or BATAS_IP from one
-client IP, within JENDELA, that username or IP is refused for KUNCI. A
-successful login clears the username's count.
+client IP, within JENDELA, that username or IP is refused for KUNCI. Each attempt is
+counted before its password is checked (mulai_percobaan), so attempts sent
+all at once can't slip past the limit. A successful login clears the
+username's count.
 """
 import datetime
 
@@ -35,33 +37,54 @@ def _kunci(request, username):
     return daftar
 
 
-def menit_terkunci(request, username):
-    """Minutes left on a lock for this username or IP, or 0."""
-    sekarang = timezone.now()
-    sampai = (
-        GagalLogin.objects.filter(kunci__in=_kunci(request, username), terkunci_sampai__gt=sekarang)
-        .order_by("-terkunci_sampai").values_list("terkunci_sampai", flat=True).first()
-    )
-    if sampai is None:
-        return 0
+def _menit(sampai, sekarang):
     return max(1, -(-int((sampai - sekarang).total_seconds()) // 60))
 
 
-def catat_gagal(request, username):
+def _batas(kunci):
+    return BATAS_IP if kunci.startswith("ip:") else BATAS_USERNAME
+
+
+def mulai_percobaan(request, username):
+    """Take this attempt's place in the counts before its password is checked.
+
+    Counting only after a failure let a burst of attempts sent at once all
+    through the check before any of them was counted. Here each attempt is
+    counted first, under a row lock, so at most BATAS_USERNAME (BATAS_IP) of
+    them are ever checked; catat_gagal() / catat_berhasil() settle it after.
+    Returns the minutes the attempt is refused for (nothing is counted
+    then), or 0 to go ahead."""
     sekarang = timezone.now()
     with transaction.atomic():
-        for kunci in _kunci(request, username):
-            baris, _ = GagalLogin.objects.select_for_update().get_or_create(
-                kunci=kunci, defaults={"sejak": sekarang},
-            )
-            if sekarang - baris.sejak > JENDELA:
-                baris.jumlah, baris.sejak, baris.terkunci_sampai = 0, sekarang, None
-            baris.jumlah += 1
-            batas = BATAS_IP if kunci.startswith("ip:") else BATAS_USERNAME
-            terkunci = baris.jumlah >= batas
-            if terkunci:
-                baris.terkunci_sampai = sekarang + KUNCI
-            baris.save()
+        baris = []
+        for kunci in _kunci(request, username):  # always the same order: no deadlock
+            b, _ = GagalLogin.objects.select_for_update().get_or_create(kunci=kunci, defaults={"sejak": sekarang})
+            # A new window, or a lock that has run out: counting starts again.
+            if sekarang - b.sejak > JENDELA or (b.terkunci_sampai and b.terkunci_sampai <= sekarang):
+                b.jumlah, b.sejak, b.terkunci_sampai = 0, sekarang, None
+            if b.terkunci_sampai:
+                return _menit(b.terkunci_sampai, sekarang)
+            if b.jumlah >= _batas(kunci):
+                # The limit is taken by attempts still being checked.
+                return _menit(sekarang + KUNCI, sekarang)
+            baris.append(b)
+        for b in baris:
+            b.jumlah += 1
+            b.save()
+    return 0
+
+
+def catat_gagal(request, username):
+    """The attempt mulai_percobaan() counted was a wrong password: lock the
+    username or IP whose count is full."""
+    sekarang = timezone.now()
+    terkunci = False
+    with transaction.atomic():
+        for b in GagalLogin.objects.select_for_update().filter(kunci__in=_kunci(request, username)).order_by("kunci"):
+            if b.jumlah >= _batas(b.kunci) and not (b.terkunci_sampai and b.terkunci_sampai > sekarang):
+                b.terkunci_sampai = sekarang + KUNCI
+                b.save(update_fields=["terkunci_sampai"])
+                terkunci = True
     # Hacking Activity: every failure, and a lock as a heavier one.
     from .keamanan import catat
     from .models import AktivitasMencurigakan as A
@@ -70,8 +93,17 @@ def catat_gagal(request, username):
         catat(request, A.Jenis.LOGIN_TERKUNCI, A.Tingkat.TINGGI, f"Dikunci {int(KUNCI.total_seconds() // 60)} menit: {username[:100]}")
 
 
-def catat_berhasil(username):
-    GagalLogin.objects.filter(kunci=f"u:{username.strip().lower()[:150]}").delete()
+def catat_berhasil(request, username):
+    """The attempt mulai_percobaan() counted logged in: the username's count
+    goes, and the IP gets its place back (a success is no failure)."""
+    from django.db.models import F
+    from django.db.models.functions import Greatest
+
+    kunci = _kunci(request, username)
+    GagalLogin.objects.filter(kunci__in=[k for k in kunci if k.startswith("u:")]).delete()
+    GagalLogin.objects.filter(kunci__in=[k for k in kunci if k.startswith("ip:")], jumlah__gt=0).update(
+        jumlah=Greatest(F("jumlah") - 1, 0),
+    )
 
 
 # The public Daftar Ketua Tim form says whether a username is taken, so it is

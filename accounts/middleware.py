@@ -3,7 +3,7 @@ from inspect import iscoroutinefunction
 
 from django.contrib import messages
 from django.contrib.auth import login
-from django.db.models import Q
+from django.db.models import Q, prefetch_related_objects
 from django.http import Http404, HttpResponseNotFound
 from django.http import HttpResponse
 from django.shortcuts import redirect
@@ -30,6 +30,10 @@ class MenuAccessMiddleware:
     def process_view(self, request, view_func, view_args, view_kwargs):
         if not request.user.is_authenticated or request.resolver_match is None:
             return None
+        # The user's role (roles.keanggotaan_kode) is asked for several times
+        # a request (here, the menus, the view): its groups are read once.
+        # Changing them (groups.set/add/clear) drops this copy.
+        prefetch_related_objects([request.user], "groups")
         menus = roles.menus_of_view(request.resolver_match.view_name)
         if not menus or menus & roles.allowed_menus(request.user):
             return None

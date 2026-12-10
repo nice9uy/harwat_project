@@ -1,8 +1,8 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db import transaction
-from django.http import HttpResponse, JsonResponse
-from django.db.models import Q
+from django.db import IntegrityError, transaction
+from django.http import Http404, HttpResponse, JsonResponse
+from django.db.models import ProtectedError, Q
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
@@ -100,11 +100,19 @@ def vehicle_create(request):
         form.instance.matra = _matra(request)
         if pakai_biodata and laporan_penambah is None:
             form.add_error(None, "Isi biodata di Info Profil terlebih dahulu.")
+        vehicle = None
         if form.is_valid():
-            with transaction.atomic():
-                if pakai_biodata and laporan_penambah:
-                    form.instance.penambah = laporan_penambah
-                vehicle = form.save()
+            try:
+                with transaction.atomic():
+                    if pakai_biodata and laporan_penambah:
+                        form.instance.penambah = laporan_penambah
+                    vehicle = form.save()
+            except IntegrityError:
+                # Simpan sent twice: both passed the unique check before
+                # either was saved. The second is told, not given a 500.
+                form.instance.pk = None
+                form.add_error("nopol", "No. Registrasi ini sudah terdaftar.")
+        if vehicle is not None:
             status.selesai(request.user, PekerjaanAktif.Jenis.PENAMBAHAN)
             if next_url:
                 messages.success(request, f"Kendaraan {vehicle.nopol} berhasil ditambahkan.")
@@ -140,6 +148,12 @@ def vehicle_update(request, uid):
     if not roles.boleh_ubah_laporan(request.user):
         return HttpResponse(status=403)
     vehicle = get_object_or_404(Vehicle, uuid=uid)
+    from accounts.dashboard import kendaraan_di_laporan
+
+    # Only a vehicle on the editor's own reports (another team's or matra's
+    # is out of reach, as in laporan_hapus).
+    if not kendaraan_di_laporan(request.user, vehicle):
+        raise Http404
     next_url = _next_url(request)
     if request.method == "POST":
         form = VehicleForm(request.POST, request.FILES, instance=vehicle)
@@ -180,10 +194,16 @@ def vehicle_delete(request, uid):
     if any(getattr(vehicle, cfg.relasi).exists() for cfg in GOLONGAN.values()) or vehicle.servis.exists():
         messages.error(request, f"Kendaraan {vehicle.nopol} tidak bisa dihapus karena sudah punya data pemeriksaan atau servis.")
         return redirect(_list_url(vehicle.group_kendaraan))
+    fotos = [foto.image for foto in vehicle.fotos.all()]
+    try:
+        vehicle.delete()
+    except ProtectedError:
+        # An inspection saved after the check above.
+        messages.error(request, f"Kendaraan {vehicle.nopol} tidak bisa dihapus karena sudah punya data pemeriksaan atau servis.")
+        return redirect(_list_url(vehicle.group_kendaraan))
     # Rows cascade, but the image files would otherwise stay on disk.
-    for foto in vehicle.fotos.all():
-        foto.image.delete(save=False)
-    vehicle.delete()
+    for image in fotos:
+        image.delete(save=False)
     return redirect(_list_url(vehicle.group_kendaraan))
 
 

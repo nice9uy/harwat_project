@@ -72,6 +72,13 @@ def keanggotaan_kode(user):
     return None
 
 
+def status_aktif_tujuan(request, user):
+    """The is_active a Nonaktifkan / Aktifkan form asks for: the ``aktif``
+    it posts ("1" / "0"), so sending it twice changes nothing more; a form
+    from before that field flips the account as it used to."""
+    return {"1": True, "0": False}.get(request.POST.get("aktif"), not user.is_active)
+
+
 def boleh_kelola(kode_pengelola, kode):
     """Whether a user with role ``kode_pengelola`` may give role ``kode`` to
     someone, or change or delete a user who has it."""

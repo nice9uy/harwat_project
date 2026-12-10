@@ -213,9 +213,18 @@ def status_kendaraan(vehicle):
 
 
 def perbarui_status(vehicle):
-    """Store status_kendaraan(); called whenever an inspection or a repair is saved."""
-    status = status_kendaraan(vehicle)
-    if vehicle.status != status:
-        vehicle.status = status
-        vehicle.save(update_fields=["status"])
+    """Store status_kendaraan(); called whenever an inspection or a repair is saved.
+
+    Worked out under the vehicle's row lock: an inspection and a repair saved
+    at once would otherwise each work it out from what was there before the
+    other, and the later write could leave the older answer. One after the
+    other, the second sees everything committed before it."""
+    from django.db import transaction
+
+    with transaction.atomic():
+        Vehicle.objects.select_for_update().filter(pk=vehicle.pk).first()
+        status = status_kendaraan(vehicle)
+        if vehicle.status != status:
+            vehicle.status = status
+            vehicle.save(update_fields=["status"])
     return status

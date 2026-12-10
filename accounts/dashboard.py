@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 
 from django.core.exceptions import ValidationError
 from django.core.paginator import Paginator
-from django.db.models import Count, Max, Q
+from django.db.models import Count, Max, OuterRef, Q, Subquery
 from django.utils import timezone
 
 from fleet.models import Jadwal, Servis, Vehicle
@@ -124,6 +124,22 @@ def cakupan_laporan(user):
         matra = getattr(getattr(user, "publik", None), "matra", "") or _matra_pengguna().get(user.pk, "")
         return pengguna_matra(matra) if matra else None
     return cakupan(user)
+
+
+def kendaraan_di_laporan(user, vehicle):
+    """Whether ``vehicle`` is on one of the user's reports (cakupan_laporan):
+    added, inspected, repaired or declared Rusak by someone in their scope.
+    Their Edit action is for those vehicles only."""
+    users = cakupan_laporan(user)
+    if users is None:
+        return True
+    if vehicle.ditambahkan_oleh_id in users or vehicle.rusak.filter(pelapor__akun__in=users).exists():
+        return True
+    return any(
+        getattr(vehicle, cfg.relasi).filter(pemeriksa__akun__in=users).exists()
+        or cfg.perbaikan_model.objects.filter(item__pemeriksaan__vehicle=vehicle, teknisi__akun__in=users).exists()
+        for cfg in golongan.GOLONGAN.values()
+    )
 
 
 class Cakupan(frozenset):
@@ -359,13 +375,16 @@ def komponen_rusak(users, kondisi=("RR", "RB"), kodes=None, batas=None, termasuk
         }
         if not kendaraan:
             continue
-        terakhir = {}  # vehicle id -> its newest inspection
-        for hasil in (
-            cfg.pemeriksaan_model.objects.filter(vehicle__in=list(kendaraan))
-            .select_related("pemeriksa").order_by("dibuat_pada", "id")
-        ):
-            terakhir[hasil.vehicle_id] = hasil
-        periksa = {h.pk: h for h in terakhir.values()}
+        # Each vehicle's newest inspection only: the older ones (its whole
+        # history) aren't loaded.
+        terbaru = (
+            cfg.pemeriksaan_model.objects.filter(vehicle=OuterRef("vehicle"))
+            .order_by("-dibuat_pada", "-id").values("pk")[:1]
+        )
+        periksa = {
+            h.pk: h for h in cfg.pemeriksaan_model.objects.filter(vehicle__in=list(kendaraan), pk=Subquery(terbaru))
+            .select_related("pemeriksa")
+        }
         # Only a part that was not Baik can be damaged now.
         items = cfg.item_model.objects.filter(pemeriksaan__in=list(periksa)).exclude(kondisi__in=cfg.baik)
         perbaikan = {}  # item id -> its newest repair

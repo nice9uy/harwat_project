@@ -1,6 +1,9 @@
+import datetime
+
 from django.contrib.auth.models import User
 from django.test import TestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from accounts import batas_login
 from accounts.models import GagalLogin
@@ -21,8 +24,8 @@ class BatasLoginTests(TestCase):
         terkunci = self._login("rahasia-123")
         self.assertContains(terkunci, "Terlalu banyak percobaan")
         self.assertNotIn("_auth_user_id", self.client.session)
-        # The lock ends.
-        GagalLogin.objects.update(terkunci_sampai=None)
+        # The lock ends (its time passes; clearing the row unlocks at once too).
+        GagalLogin.objects.update(terkunci_sampai=timezone.now() - datetime.timedelta(seconds=1))
         self.assertEqual(self._login("rahasia-123").status_code, 302)
         self.assertFalse(GagalLogin.objects.filter(kunci="u:budi").exists())
 

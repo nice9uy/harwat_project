@@ -210,7 +210,7 @@ def terapkan_keanggotaan(user, kode, ketua=None, admin=None):
             node.delete()  # a member has no children, so nothing is lost
             node = None
         if node is None:
-            Anggota.add_root(user=user, admin=admin)
+            Anggota.tambah_ketua(user=user, admin=admin)
         elif admin is not None and node.admin_id != admin.pk:
             node.admin = admin
             node.save(update_fields=["admin"])
