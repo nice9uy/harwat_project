@@ -1,4 +1,6 @@
-"""Run Backup Otomatis (accounts.backup_otomatis) when it is due.
+"""Run Backup Otomatis (accounts.backup_otomatis) when it is due; with
+--terus also record Analisis Armada's monthly vehicle status once a day
+(accounts.analisis.catat_harian).
 
     python manage.py backup_otomatis          # once: run if due, then stop
     python manage.py backup_otomatis --terus  # the penjadwal container: check every minute
@@ -9,7 +11,7 @@ from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 from django.utils import timezone
 
-from accounts import backup_otomatis
+from accounts import analisis, backup_otomatis
 from accounts.models import BackupOtomatis
 
 JEDA = 60  # seconds between two checks
@@ -37,6 +39,12 @@ class Command(BaseCommand):
                 if not terus:
                     raise
                 self.stderr.write(f"Penjadwal: {type(galat).__name__}: {galat}")
+            if terus:
+                # Analisis Armada's monthly status rows, once a day (accounts.analisis).
+                try:
+                    analisis.catat_harian()
+                except Exception as galat:
+                    self.stderr.write(f"Penjadwal (status bulanan): {type(galat).__name__}: {galat}")
             if not terus:
                 return
             time.sleep(JEDA)

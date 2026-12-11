@@ -1,0 +1,194 @@
+{% extends "base.html" %}
+{% load l10n %}
+{% block title %}Analisis Armada — Harwat{% endblock %}
+{% block page_title %}Analisis Armada{% endblock %}
+{% block content %}
+{% comment %}
+Analisis Armada (accounts.analisis): the readiness trend per month and per
+Satuan, and the parts inspections find damaged most often.
+{% endcomment %}
+<style>
+    /* Status palette: Siap green, Rusak Ringan amber, Rusak Berat red, per theme. */
+    .viz { --seri-1: #16a34a; --seri-2: #d97706; --seri-3: #dc2626; --viz-grid: #e2e8f0; --viz-ink: #64748b; }
+    .dark .viz { --seri-1: #22c55e; --seri-2: #f59e0b; --seri-3: #ef4444; --viz-grid: #334155; --viz-ink: #94a3b8; }
+    .viz .seri-1 { fill: var(--seri-1); }
+    .viz .seri-2 { fill: var(--seri-2); }
+    .viz .seri-3 { fill: var(--seri-3); }
+    .viz .viz-kunci { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+    .viz .viz-kunci.seri-1 { background: var(--seri-1); }
+    .viz .viz-kunci.seri-2 { background: var(--seri-2); }
+    .viz .viz-kunci.seri-3 { background: var(--seri-3); }
+    .viz .viz-grid { stroke: var(--viz-grid); stroke-width: 1; }
+    .viz .viz-sumbu { fill: var(--viz-ink); font-size: 12px; font-variant-numeric: tabular-nums; }
+    .viz .viz-hit { fill: transparent; }
+    .viz .viz-mark:hover path { opacity: .8; }
+</style>
+<div class="space-y-4">
+    <nav hx-boost="true" class="inline-flex overflow-hidden rounded-lg border border-slate-200 text-sm font-medium dark:border-slate-700" aria-label="Tab analisis">
+        {% for kode, label in tab_pilihan %}
+        <a href="?tab={{ kode }}" {% if kode == tab %}aria-current="page"{% endif %}
+           class="px-4 py-2{% if not forloop.first %} border-l border-slate-200 dark:border-slate-700{% endif %} {% if kode == tab %}bg-navy text-white dark:bg-gold dark:text-navy{% else %}text-slate-500 hover:bg-slate-100 dark:text-slate-400 dark:hover:bg-slate-700{% endif %}">{{ label }}</a>
+        {% endfor %}
+    </nav>
+
+    <form method="get" class="flex flex-wrap items-end gap-3 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+        <input type="hidden" name="tab" value="{{ tab }}">
+        <div>
+            <label for="golongan" class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">Jenis Kendaraan</label>
+            <select id="golongan" name="golongan" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-gold focus:outline-none focus:ring-2 focus:ring-gold/40 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+                <option value="">Semua jenis</option>
+                {% for kode, label in golongan_pilihan %}<option value="{{ kode }}"{% if kode == f.golongan %} selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+        </div>
+        <div>
+            <label for="satuan" class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">Satuan</label>
+            <div class="w-52 max-w-full">
+                {% include "_autocomplete.html" with nama="satuan" id_teks="satuan" id_opsi="opsi-satuan-analisis" opsi=satuan_opsi nilai=f.satuan.uuid wajib=False label_data="satuan" placeholder="Ketik nama satuan (semua)" %}
+            </div>
+        </div>
+        {% if tab == 'komponen' %}
+        <div>
+            <label for="merek" class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">Merk/Type</label>
+            <input type="search" id="merek" name="merek" value="{{ merek }}" placeholder="mis. Toyota" class="w-40 rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-gold focus:outline-none focus:ring-2 focus:ring-gold/40 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+        </div>
+        <div>
+            <label for="dari" class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">Dari tanggal</label>
+            <input type="date" id="dari" name="dari" value="{{ f.dari|date:'Y-m-d' }}" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+        </div>
+        <div>
+            <label for="sampai" class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">Sampai tanggal</label>
+            <input type="date" id="sampai" name="sampai" value="{{ f.sampai|date:'Y-m-d' }}" class="rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+        </div>
+        {% endif %}
+        <button type="submit" class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-gold/50">Terapkan</button>
+        <a href="?tab={{ tab }}" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700">Reset</a>
+        {% if tab == 'komponen' %}
+        <a href="?{{ query }}&amp;unduh=excel" hx-boost="false"
+           class="ml-auto rounded-md bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700">Export ke Excel</a>
+        {% endif %}
+    </form>
+
+    {% if tab == 'kesiapan' %}
+    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+            <p class="text-xs text-slate-500 dark:text-slate-400">% Siap bulan ini</p>
+            <p class="mt-1 text-2xl font-bold tabular-nums text-navy dark:text-slate-100">{% if kini.persen is not None %}{{ kini.persen }}%{% else %}—{% endif %}</p>
+            {% if kini.persen is not None and lalu.persen is not None %}
+            <p class="text-xs tabular-nums {% if kini.persen >= lalu.persen %}text-green-600 dark:text-green-400{% else %}text-red-600 dark:text-red-400{% endif %}">bulan lalu {{ lalu.persen }}%</p>
+            {% endif %}
+        </div>
+        <div class="rounded-xl border border-green-200 bg-green-50 p-4 dark:border-green-900/60 dark:bg-green-950/30">
+            <p class="text-xs text-green-700 dark:text-green-300">Siap</p>
+            <p class="mt-1 text-2xl font-bold tabular-nums text-green-700 dark:text-green-400">{{ kini.siap }}</p>
+        </div>
+        <div class="rounded-xl border border-amber-200 bg-amber-50 p-4 dark:border-amber-900/60 dark:bg-amber-950/30">
+            <p class="text-xs text-amber-700 dark:text-amber-300">Rusak Ringan</p>
+            <p class="mt-1 text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400">{{ kini.ringan }}</p>
+        </div>
+        <div class="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-900/60 dark:bg-red-950/30">
+            <p class="text-xs text-red-700 dark:text-red-300">Rusak Berat</p>
+            <p class="mt-1 text-2xl font-bold tabular-nums text-red-600 dark:text-red-400">{{ kini.berat }}</p>
+        </div>
+    </div>
+
+    <div class="grid gap-4 xl:grid-cols-2">
+        <div class="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+            <h2 class="mb-3 text-sm font-semibold text-slate-700 dark:text-slate-200">Status Kendaraan per Bulan</h2>
+            {% include "accounts/_grafik_kolom.html" with g=grafik.status judul="Jumlah kendaraan siap, rusak ringan dan rusak berat per bulan" %}
+        </div>
+        <div class="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+            <h2 class="mb-3 text-sm font-semibold text-slate-700 dark:text-slate-200">% Siap per Bulan</h2>
+            {% include "accounts/_grafik_kolom.html" with g=grafik.persen judul="Persentase kendaraan siap per bulan" %}
+        </div>
+    </div>
+
+    <div class="overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+        <h2 class="px-4 pt-4 text-sm font-semibold text-slate-700 dark:text-slate-200">Kesiapan per Satuan <span class="font-normal text-slate-500 dark:text-slate-400">· bulan ini, yang paling rendah di atas</span></h2>
+        <table class="mt-2 w-full text-left text-sm">
+            <thead class="border-b border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                <tr><th class="px-4 py-2 font-medium">Satuan</th><th class="px-4 py-2 font-medium">Kendaraan</th><th class="px-4 py-2 font-medium">Siap</th><th class="px-4 py-2 font-medium">Rusak Ringan</th><th class="px-4 py-2 font-medium">Rusak Berat</th><th class="px-4 py-2 font-medium">% Siap</th><th class="px-4 py-2 font-medium">Bulan lalu</th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 tabular-nums dark:divide-slate-700">
+                {% for s in data.satuan %}
+                <tr>
+                    <td class="px-4 py-2 font-medium text-navy dark:text-slate-100">{{ s.nama }}</td>
+                    <td class="px-4 py-2">{{ s.total }}</td>
+                    <td class="px-4 py-2 text-green-700 dark:text-green-400">{{ s.siap }}</td>
+                    <td class="px-4 py-2 text-amber-600 dark:text-amber-400">{{ s.ringan }}</td>
+                    <td class="px-4 py-2 text-red-600 dark:text-red-400">{{ s.berat }}</td>
+                    <td class="min-w-40 px-4 py-2">
+                        <div class="flex items-center gap-2">
+                            <div class="h-2 w-24 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700"><div class="h-full rounded-full {% if s.persen >= 80 %}bg-green-600{% elif s.persen >= 50 %}bg-amber-500{% else %}bg-red-600{% endif %}" style="width: {{ s.persen|default:0|unlocalize }}%"></div></div>
+                            <span>{% if s.persen is not None %}{{ s.persen }}%{% else %}—{% endif %}</span>
+                        </div>
+                    </td>
+                    <td class="whitespace-nowrap px-4 py-2">
+                        {% if s.persen_lalu is not None %}{{ s.persen_lalu }}%
+                        {% if s.selisih > 0 %}<span class="text-xs font-semibold text-green-600 dark:text-green-400">▲ {{ s.selisih }}</span>{% elif s.selisih < 0 %}<span class="text-xs font-semibold text-red-600 dark:text-red-400">▼ {{ s.selisih|stringformat:".1f"|cut:"-" }}</span>{% endif %}
+                        {% else %}<span class="text-slate-400">—</span>{% endif %}
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="7" class="px-4 py-6 text-center text-slate-400 dark:text-slate-500">Belum ada kendaraan.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="text-xs text-slate-500 dark:text-slate-400">Bulan ini dihitung dari status kendaraan sekarang; bulan-bulan sebelumnya dari status terakhir kendaraan di bulan itu, dicatat setiap hari oleh penjadwal (bulan sebelum pencatatan dimulai dihitung ulang dari riwayat pemeriksaan).</p>
+
+    {% else %}
+    <div class="overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+        <h2 class="px-4 pt-4 text-sm font-semibold text-slate-700 dark:text-slate-200">Komponen Sering Rusak <span class="font-normal text-slate-500 dark:text-slate-400">· temuan Rusak Ringan / Rusak Berat pada pemeriksaan{% if f.dari or f.sampai %}, {{ f.dari|date:"d-m-Y"|default:"awal" }} s/d {{ f.sampai|date:"d-m-Y"|default:"sekarang" }}{% endif %}</span></h2>
+        <table class="mt-2 w-full text-left text-sm">
+            <thead class="border-b border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                <tr><th class="w-12 px-4 py-2 font-medium">No</th><th class="px-4 py-2 font-medium">Sparepart / Komponen</th><th class="px-4 py-2 font-medium">Kendaraan Terdampak</th><th class="px-4 py-2 font-medium">Temuan</th><th class="px-4 py-2 font-medium">Rusak Berat</th><th class="px-4 py-2 font-medium">Rusak Ringan</th><th class="px-4 py-2 font-medium" title="Bagian dari semua temuan yang dicakup komponen ini dan yang di atasnya">% Kumulatif</th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 tabular-nums dark:divide-slate-700">
+                {% for k in data.komponen|slice:":30" %}
+                <tr>
+                    <td class="px-4 py-2 text-slate-500 dark:text-slate-400">{{ forloop.counter }}</td>
+                    <td class="px-4 py-2 font-medium text-navy dark:text-slate-100">{{ k.nama }}</td>
+                    <td class="min-w-48 px-4 py-2">
+                        <div class="flex items-center gap-2">
+                            <div class="h-2 w-32 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-700"><div class="h-full rounded-full bg-red-500" style="width: {{ k.lebar|unlocalize }}%"></div></div>
+                            <span>{{ k.kendaraan }}</span>
+                        </div>
+                    </td>
+                    <td class="px-4 py-2">{{ k.temuan }}</td>
+                    <td class="px-4 py-2 text-red-600 dark:text-red-400">{{ k.rb }}</td>
+                    <td class="px-4 py-2 text-amber-600 dark:text-amber-400">{{ k.rr }}</td>
+                    <td class="px-4 py-2 text-slate-500 dark:text-slate-400">{{ k.persen_kumulatif }}%</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="7" class="px-4 py-6 text-center text-slate-400 dark:text-slate-500">Tidak ada temuan kerusakan pada periode ini.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+        {% if data.komponen|length > 30 %}<p class="px-4 pb-3 text-xs text-slate-500 dark:text-slate-400">30 teratas dari {{ data.komponen|length }} komponen; semuanya ada di Export ke Excel.</p>{% endif %}
+    </div>
+
+    <div class="overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+        <h2 class="px-4 pt-4 text-sm font-semibold text-slate-700 dark:text-slate-200">Per Merk/Type <span class="font-normal text-slate-500 dark:text-slate-400">· bagian kendaraan merk itu yang pernah ditemukan rusak pada periode ini</span></h2>
+        <table class="mt-2 w-full text-left text-sm">
+            <thead class="border-b border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400">
+                <tr><th class="px-4 py-2 font-medium">Merk/Type</th><th class="px-4 py-2 font-medium">Kendaraan</th><th class="px-4 py-2 font-medium">Pernah Rusak</th><th class="px-4 py-2 font-medium">%</th><th class="px-4 py-2 font-medium">Temuan</th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 tabular-nums dark:divide-slate-700">
+                {% for m in data.merek|slice:":30" %}
+                <tr>
+                    <td class="px-4 py-2 font-medium text-navy dark:text-slate-100">{{ m.merek }}</td>
+                    <td class="px-4 py-2">{{ m.kendaraan }}</td>
+                    <td class="px-4 py-2">{{ m.kendaraan_rusak }}</td>
+                    <td class="px-4 py-2">{% if m.persen is not None %}{{ m.persen }}%{% else %}—{% endif %}</td>
+                    <td class="px-4 py-2">{{ m.temuan }}</td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5" class="px-4 py-6 text-center text-slate-400 dark:text-slate-500">Tidak ada temuan kerusakan pada periode ini.</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    <p class="text-xs text-slate-500 dark:text-slate-400">Kendaraan Terdampak: berapa kendaraan yang komponen itu pernah ditemukan rusak; Temuan: berapa kali ditemukan (kendaraan yang diperiksa ulang sebelum diperbaiki terhitung lagi). Tanpa tanggal, periode 12 bulan terakhir.</p>
+    {% endif %}
+</div>
+{% endblock %}

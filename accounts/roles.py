@@ -119,6 +119,8 @@ MENU_VIEWS = {
         "accounts:vpn_download", "accounts:vpn_config",
     },
     "rekap_kerusakan": {"accounts:rekap_kerusakan"},
+    # Readiness trend and the parts most often damaged (accounts/analisis.py).
+    "analisis": {"accounts:analisis"},
     "aktivasi_ketua_tim": {"accounts:aktivasi_ketua_tim", "accounts:aktivasi_ketua_tim_ubah"},
     "pemeriksaan": {
         "accounts:pemeriksaan", "accounts:pemeriksaan_captcha", "accounts:pemeriksaan_checklist", "accounts:pemeriksaan_draft",
@@ -245,6 +247,7 @@ MENU_HOME = {
     "info_profile": "accounts:info_profile",
     "anggota_tim": "accounts:anggota_tim",
     "rekap_kerusakan": "accounts:rekap_kerusakan",
+    "analisis": "accounts:analisis",
     "aktivasi_ketua_tim": "accounts:aktivasi_ketua_tim",
     "pemeriksaan": "accounts:pemeriksaan",
     "form_tambah": "accounts:form_tambah",

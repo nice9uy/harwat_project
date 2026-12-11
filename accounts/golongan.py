@@ -174,7 +174,7 @@ STATUS_KESIMPULAN = {
 }
 
 
-def status_kendaraan(vehicle):
+def status_kendaraan(vehicle, sebelum=None):
     """The vehicle's status from its latest inspection: what its Kesimpulan
     says (Siap Pakai -> Siap, Perlu Perbaikan -> Rusak Ringan, Tidak Layak
     Pakai -> Rusak Berat), with two corrections from the parts:
@@ -186,10 +186,16 @@ def status_kendaraan(vehicle):
     Siap when never inspected. A vehicle declared Rusak / Tidak Layak Pakai
     (models.KendaraanRusak) is Rusak Berat, until an inspection made after
     the declaration: the newest of the two decides.
+
+    ``sebelum``: the status as it was at that moment, from what was recorded
+    up to then (Analisis Armada's past months).
     """
+    def sampai(qs):
+        return qs.filter(dibuat_pada__lte=sebelum) if sebelum is not None else qs
+
     cfg = for_vehicle(vehicle)
-    terakhir = getattr(vehicle, cfg.relasi).order_by("-dibuat_pada", "-id").first() if cfg else None
-    dinyatakan = vehicle.rusak.order_by("-dibuat_pada", "-id").first()
+    terakhir = sampai(getattr(vehicle, cfg.relasi)).order_by("-dibuat_pada", "-id").first() if cfg else None
+    dinyatakan = sampai(vehicle.rusak).order_by("-dibuat_pada", "-id").first()
     if dinyatakan is not None and (terakhir is None or terakhir.dibuat_pada <= dinyatakan.dibuat_pada):
         return Vehicle.Status.DALAM_PERBAIKAN
     if terakhir is None:
@@ -198,7 +204,7 @@ def status_kendaraan(vehicle):
     kini = dict(awal)
     # Oldest first, so each part ends on its latest repair.
     for item_id, kode in (
-        cfg.perbaikan_model.objects.filter(item__pemeriksaan=terakhir)
+        sampai(cfg.perbaikan_model.objects.filter(item__pemeriksaan=terakhir))
         .order_by("dibuat_pada", "id").values_list("item_id", "kondisi")
     ):
         kini[item_id] = kode

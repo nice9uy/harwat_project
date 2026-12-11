@@ -19,6 +19,7 @@ from .models import (
     DraftPemeriksaan,
     GagalLogin,
     KmJadwal,
+    StatusBulanan,
     Laporan,
     PekerjaanAktif,
     PemeriksaanBermotor,
@@ -331,6 +332,14 @@ class PekerjaanAktifAdmin(admin.ModelAdmin):
     list_filter = ["jenis"]
     search_fields = ["user__username", "vehicle__nopol"]
     raw_id_fields = ["user", "vehicle"]
+
+
+@admin.register(StatusBulanan)
+class StatusBulananAdmin(admin.ModelAdmin):
+    list_display = ["bulan", "vehicle", "status", "dicatat_pada"]
+    list_filter = ["bulan", "status"]
+    search_fields = ["vehicle__nopol"]
+    raw_id_fields = ["vehicle"]
 
 
 @admin.register(KmJadwal)

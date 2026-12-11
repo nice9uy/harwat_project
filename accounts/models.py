@@ -3,10 +3,12 @@ import uuid
 from django.contrib.auth.models import User
 from django.core.validators import MaxValueValidator
 from django.db import IntegrityError, models, transaction
+from django.utils import timezone
 from treebeard.mp_tree import MP_Node
 
 from . import pemeriksaan as checklist
 from . import roles
+from fleet.models import Vehicle
 
 
 class RevokedToken(models.Model):
@@ -1104,6 +1106,27 @@ class KmJadwal(models.Model):
 
     def __str__(self):
         return self.komponen
+
+
+class StatusBulanan(models.Model):
+    """A vehicle's status in a month (Analisis Armada's readiness trend,
+    accounts.analisis): this month's row follows the vehicle every day, so
+    each past month keeps the status it ended on. Months from before the
+    rows existed are worked out once from the inspection history."""
+
+    vehicle = models.ForeignKey("fleet.Vehicle", on_delete=models.CASCADE, related_name="status_bulanan")
+    bulan = models.DateField(help_text="Tanggal 1 bulan itu")
+    status = models.CharField(max_length=20, choices=Vehicle.Status.choices)
+    dicatat_pada = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        verbose_name = "Status Bulanan Kendaraan"
+        verbose_name_plural = "Status Bulanan Kendaraan"
+        constraints = [models.UniqueConstraint(fields=["vehicle", "bulan"], name="unique_status_bulanan")]
+        indexes = [models.Index(fields=["bulan", "status"])]
+
+    def __str__(self):
+        return f"{self.vehicle_id} {self.bulan:%Y-%m} {self.status}"
 
 
 class GagalLogin(models.Model):
