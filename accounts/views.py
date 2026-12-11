@@ -1307,7 +1307,14 @@ def user_edit(request, uid):
 
 @login_required
 def ganti_password_view(request):
-    """Change the logged-in user's own password (open to every role)."""
+    """Change the logged-in user's own password (open to every role).
+
+    The sidebar menu opens it as a popup over the current page (an htmx
+    request that isn't a boosted page change): the form alone, and once
+    saved the page reloads to show the message. Otherwise a page of its own,
+    where WajibGantiPasswordMiddleware sends someone still on the default
+    password."""
+    popup = request.headers.get("HX-Request") == "true" and request.headers.get("HX-Boosted") != "true"
     if request.method == "POST":
         form = GantiPasswordForm(request.user, request.POST)
         if form.is_valid():
@@ -1315,11 +1322,17 @@ def ganti_password_view(request):
             update_session_auth_hash(request, user)  # stay logged in
             request.session.pop(WAJIB_GANTI_PASSWORD, None)
             messages.success(request, "Password berhasil diganti.")
+            if popup:
+                response = HttpResponse(status=204)
+                response["HX-Refresh"] = "true"
+                return response
             return redirect("accounts:ganti_password")
     else:
         form = GantiPasswordForm(request.user)
     for field in form.fields.values():
         field.widget.attrs["class"] = TEXT_INPUT_CLASSES
+    if popup:
+        return render(request, "accounts/_ganti_password_form.html", {"form": form, "popup": True})
     return render(request, "accounts/ganti_password.html", {"form": form})
 
 

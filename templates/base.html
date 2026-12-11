@@ -43,7 +43,7 @@ Live badges (accounts/realtime.py): one Server-Sent Events stream per page,
 only for whoever has something live (the Aktivasi Ketua Tim count). On the
 body, which a boosted page change keeps: the stream stays open across pages.
 {% endcomment %}
-<body class="bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100" x-data="{ sidebarOpen: false, logoutOpen: false, profilPopup: false }"{% if 'aktivasi_ketua_tim' in menu_boleh %} hx-ext="sse" sse-connect="/sse/aktivasi"{% endif %}>
+<body class="bg-slate-50 text-slate-900 dark:bg-slate-900 dark:text-slate-100" x-data="{ sidebarOpen: false, logoutOpen: false, profilPopup: false, gantiPasswordOpen: false }"{% if 'aktivasi_ketua_tim' in menu_boleh %} hx-ext="sse" sse-connect="/sse/aktivasi"{% endif %}>
     {% include "_server_sibuk.html" %}
     <div class="flex min-h-screen">
         <div x-show="sidebarOpen"
@@ -223,8 +223,10 @@ body, which a boosted page change keeps: the stream stays open across pages.
                     {{ label }}
                 </a>
                 {% endif %}{% endfor %}
-                {# Every user can change their own password. #}
-                <a href="{% url 'accounts:ganti_password' %}" class="flex items-center gap-2 rounded-md px-3 py-2 {% if request.resolver_match.view_name == 'accounts:ganti_password' %}bg-white/10 text-gold font-medium{% else %}text-slate-200 hover:bg-white/5{% endif %}">
+                {# Every user can change their own password: in a popup over the page they are on. #}
+                <a href="{% url 'accounts:ganti_password' %}" class="flex items-center gap-2 rounded-md px-3 py-2 {% if request.resolver_match.view_name == 'accounts:ganti_password' %}bg-white/10 text-gold font-medium{% else %}text-slate-200 hover:bg-white/5{% endif %}"
+                   hx-get="{% url 'accounts:ganti_password' %}" hx-target="#ganti-password-modal-body" hx-swap="innerHTML" hx-push-url="false"
+                   @click="gantiPasswordOpen = true">
                     {% include "_menu_icon.html" with kunci="ganti_password" %}
                     Ganti Password
                 </a>
@@ -356,6 +358,17 @@ body, which a boosted page change keeps: the stream stays open across pages.
     </div>
 
     {# Outside the sidebar: its transform would otherwise trap this fixed overlay inside it. #}
+    {# Ganti Password, opened from the sidebar (accounts/_ganti_password_form.html). #}
+    <div x-show="gantiPasswordOpen"
+         x-cloak
+         @click.self="gantiPasswordOpen = false"
+         @keydown.escape.window="gantiPasswordOpen = false"
+         class="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-black/50 px-4 py-8 sm:py-4">
+        <div class="w-full max-w-md rounded-lg border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-700 dark:bg-slate-800 my-auto">
+            <div id="ganti-password-modal-body"></div>
+        </div>
+    </div>
+
     <div x-show="logoutOpen"
          x-cloak
          @click.self="logoutOpen = false"
