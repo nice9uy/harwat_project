@@ -1165,6 +1165,29 @@ class AktivitasMencurigakan(models.Model):
         return f"{self.waktu:%Y-%m-%d %H:%M} {self.ip} {self.get_jenis_display()}"
 
 
+class LogError(models.Model):
+    """An unhandled exception in a request (a 500), for the Log Error menu:
+    stored by accounts.log_error.PencatatError on the django.request logger.
+    Kept for log_error.SIMPAN_HARI days."""
+
+    waktu = models.DateTimeField(auto_now_add=True, db_index=True)
+    jenis = models.CharField(max_length=200, help_text="Kelas exception, mis. ValueError")
+    pesan = models.TextField(blank=True)
+    traceback = models.TextField(blank=True)
+    metode = models.CharField(max_length=10, blank=True)
+    path = models.CharField(max_length=500, blank=True)
+    ip = models.GenericIPAddressField(null=True, blank=True)
+    user = models.ForeignKey("auth.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        ordering = ["-waktu", "-id"]
+        verbose_name = "Log Error"
+        verbose_name_plural = "Log Error"
+
+    def __str__(self):
+        return f"{self.waktu:%Y-%m-%d %H:%M} {self.jenis}"
+
+
 class IpBlokir(models.Model):
     """An address (or range, CIDR) refused at the door (accounts.keamanan):
     by a superuser on Hacking Activity, or by itself after repeated attacks

@@ -165,6 +165,8 @@ MENU_VIEWS = {
     "server": {"accounts:server", "accounts:server_partial"},
     "backup": {"accounts:backup", "accounts:backup_buat", "accounts:backup_unduh", "accounts:backup_hapus",
                "accounts:backup_unggah", "accounts:backup_pulihkan"},
+    # Unhandled exceptions of requests (accounts/log_error.py).
+    "log_error": {"accounts:log_error", "accounts:log_error_hapus", "accounts:log_error_hapus_semua"},
     "form_group": {
         "accounts:form_group", "accounts:form_group_lihat", "accounts:form_group_tambah",
         "accounts:form_group_hapus",
@@ -179,7 +181,9 @@ MENU_VIEWS = {
 ALL_MENUS = frozenset(MENU_VIEWS)
 
 # Menus only a superuser sees.
-MENU_SUPERUSER = frozenset({"form_group", "server", "backup", "armada", "non_kendaraan", "keamanan", "pemeliharaan"})
+MENU_SUPERUSER = frozenset({
+    "form_group", "server", "backup", "log_error", "armada", "non_kendaraan", "keamanan", "pemeliharaan",
+})
 # Menus only the Tim roles (their own work in progress), the admins (their
 # Tim members' work) and superusers (every Tim member's) see.
 MENU_TIM = frozenset({"status"})
@@ -256,6 +260,7 @@ MENU_HOME = {
     "form_group": "accounts:form_group",
     "server": "accounts:server",
     "backup": "accounts:backup",
+    "log_error": "accounts:log_error",
 }
 
 

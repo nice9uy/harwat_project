@@ -342,3 +342,17 @@ if VPN_SERVER_PRIVKEY and not VPN_SERVER_PUBKEY:
     VPN_SERVER_PUBKEY = base64.b64encode(
         X25519PrivateKey.from_private_bytes(base64.b64decode(VPN_SERVER_PRIVKEY)).public_key().public_bytes_raw()
     ).decode()
+
+# Unhandled exceptions of requests (Django logs them on django.request with
+# the traceback) are also stored for the superuser's Log Error menu
+# (accounts.log_error). Django's own handlers (console, mail_admins) stay.
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+    "handlers": {
+        "log_error": {"level": "ERROR", "class": "accounts.log_error.PencatatError"},
+    },
+    "loggers": {
+        "django.request": {"handlers": ["log_error"], "level": "ERROR", "propagate": True},
+    },
+}

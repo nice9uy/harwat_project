@@ -1,0 +1,88 @@
+{% extends "base.html" %}
+{% load tz %}
+{% block title %}Log Error — Harwat{% endblock %}
+{% block page_title %}Log Error{% endblock %}
+{% block content %}
+{% comment %}
+Unhandled exceptions of requests (the 500 page), stored by accounts.log_error:
+newest first, each with its traceback folded under the row.
+{% endcomment %}
+<div class="space-y-4" x-data="{ hapusSemuaOpen: false }">
+    <div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div class="rounded-xl border border-red-200 bg-red-50 p-4 dark:border-red-900/60 dark:bg-red-950/30">
+            <p class="text-xs text-red-700 dark:text-red-300">Error 24 jam</p>
+            <p class="mt-1 text-2xl font-bold tabular-nums text-red-600 dark:text-red-400">{{ ringkas.sehari }}</p>
+        </div>
+        <div class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+            <p class="text-xs text-slate-500 dark:text-slate-400">Total tersimpan</p>
+            <p class="mt-1 text-2xl font-bold tabular-nums text-navy dark:text-slate-100">{{ ringkas.semua }}</p>
+        </div>
+    </div>
+
+    <div class="flex flex-wrap items-end gap-3 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+        <form method="get" hx-boost="false" class="flex flex-1 flex-wrap items-end gap-3">
+            <div class="min-w-48 flex-1">
+                <label for="f-q" class="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">Cari</label>
+                <input id="f-q" name="q" value="{{ q }}" placeholder="jenis, pesan atau URL" class="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100">
+            </div>
+            <button type="submit" class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">Terapkan</button>
+            <a href="{% url 'accounts:log_error' %}" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700">Reset</a>
+        </form>
+        {% if ringkas.semua %}
+        <button type="button" @click="hapusSemuaOpen = true" class="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700">Hapus Semua</button>
+        {% endif %}
+    </div>
+
+    <div class="overflow-x-auto rounded-xl border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+        <table class="w-full text-left text-sm">
+            <thead class="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-900/60 dark:text-slate-400">
+                <tr><th class="px-4 py-2">Waktu</th><th class="px-4 py-2">Error</th><th class="px-4 py-2">Permintaan</th><th class="px-4 py-2">Pengguna</th><th class="px-4 py-2">Aksi</th></tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+                {% for e in halaman %}
+                <tr class="align-top">
+                    <td class="whitespace-nowrap px-4 py-2 tabular-nums text-slate-600 dark:text-slate-300">{{ e.waktu|localtime|date:"d-m-Y H:i:s" }}</td>
+                    <td class="max-w-xl px-4 py-2">
+                        <span class="font-mono text-xs font-semibold text-red-600 dark:text-red-400">{{ e.jenis }}</span>
+                        <p class="break-words text-xs text-slate-700 dark:text-slate-200">{{ e.pesan|truncatechars:300|default:"—" }}</p>
+                        {% if e.traceback %}
+                        <details class="mt-1">
+                            <summary class="cursor-pointer text-xs font-medium text-blue-600 hover:underline dark:text-blue-400">Traceback</summary>
+                            <pre class="mt-1 max-h-96 overflow-auto whitespace-pre rounded-md bg-slate-900 p-3 font-mono text-[11px] leading-relaxed text-slate-100">{{ e.traceback }}</pre>
+                        </details>
+                        {% endif %}
+                    </td>
+                    <td class="max-w-xs px-4 py-2"><span class="break-all font-mono text-xs text-slate-600 dark:text-slate-300">{{ e.metode }} {{ e.path|truncatechars:120|default:"—" }}</span></td>
+                    <td class="whitespace-nowrap px-4 py-2 text-xs">{{ e.user.username|default:"—" }}{% if e.ip %}<br><span class="font-mono text-slate-500">{{ e.ip }}</span>{% endif %}</td>
+                    <td class="px-4 py-2">
+                        <form method="post" action="{% url 'accounts:log_error_hapus' e.pk %}">{% csrf_token %}
+                            <button type="submit" class="rounded-md border border-slate-300 px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700">Hapus</button>
+                        </form>
+                    </td>
+                </tr>
+                {% empty %}
+                <tr><td colspan="5" class="px-4 py-8 text-center text-slate-400">{% if q %}Tidak ada error yang cocok.{% else %}Belum ada error tercatat.{% endif %}</td></tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% include "_pagination.html" with halaman=halaman %}
+    <p class="text-xs text-slate-500 dark:text-slate-400">Error yang tidak tertangani (halaman 500) dicatat otomatis dan disimpan {{ simpan_hari }} hari.</p>
+
+    <div x-show="hapusSemuaOpen" x-cloak @click.self="hapusSemuaOpen = false" @keydown.escape.window="hapusSemuaOpen = false"
+         class="fixed inset-0 z-50 flex items-start sm:items-center justify-center overflow-y-auto bg-black/50 px-4 py-8 sm:py-4">
+        <div class="dialog-ringkas w-full max-w-lg bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 p-6 shadow-xl my-auto">
+            <div class="mb-3 flex items-center gap-3">
+                {% include "_ikon_dialog.html" with jenis="hapus" %}
+                <h2 class="text-lg font-semibold text-navy dark:text-slate-100">Hapus Semua Log Error</h2>
+            </div>
+            <p class="text-sm text-slate-600 dark:text-slate-300">Yakin ingin menghapus {{ ringkas.semua }} log error? Tindakan ini tidak bisa dibatalkan.</p>
+            <form method="post" action="{% url 'accounts:log_error_hapus_semua' %}" class="flex items-center justify-end gap-3 pt-4">
+                {% csrf_token %}
+                <button type="button" @click="hapusSemuaOpen = false" class="rounded-md border border-slate-300 dark:border-slate-600 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">Batal</button>
+                <button type="submit" class="rounded-md bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700">Hapus Semua</button>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

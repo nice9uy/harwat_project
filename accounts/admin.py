@@ -5,6 +5,7 @@ from treebeard.forms import movenodeform_factory
 
 from .models import (
     AktivitasMencurigakan,
+    LogError,
     IpBlokir,
     Pemeliharaan,
     DraftPerbaikan,
@@ -372,6 +373,14 @@ class AktivitasMencurigakanAdmin(admin.ModelAdmin):
     list_filter = ["jenis", "tingkat"]
     search_fields = ["ip", "path", "user_agent", "detail"]
     date_hierarchy = "waktu"
+
+
+@admin.register(LogError)
+class LogErrorAdmin(admin.ModelAdmin):
+    list_display = ["waktu", "jenis", "pesan", "metode", "path", "ip", "user"]
+    search_fields = ["jenis", "pesan", "path"]
+    date_hierarchy = "waktu"
+    raw_id_fields = ["user"]
 
 
 @admin.register(IpBlokir)

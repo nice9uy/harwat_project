@@ -11,8 +11,8 @@ from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 from django.views.decorators.http import require_POST
 
-from . import keamanan
-from .models import AktivitasMencurigakan, IpBlokir, Pemeliharaan
+from . import keamanan, log_error
+from .models import AktivitasMencurigakan, IpBlokir, LogError, Pemeliharaan
 from .paging import halaman
 
 
@@ -126,3 +126,38 @@ def pemeliharaan_view(request):
             messages.success(request, "Mode maintenance dimatikan: aplikasi terbuka lagi untuk semua.")
         return redirect("accounts:pemeliharaan")
     return render(request, "keamanan/pemeliharaan_atur.html", {"baris": baris})
+
+
+@login_required
+def log_error_view(request):
+    """Unhandled exceptions of requests (accounts.log_error), newest first."""
+    _superuser(request)
+    qs = LogError.objects.select_related("user")
+    q = request.GET.get("q", "").strip()
+    if q:
+        qs = qs.filter(Q(jenis__icontains=q) | Q(pesan__icontains=q) | Q(path__icontains=q))
+    sehari = timezone.now() - datetime.timedelta(hours=24)
+    return render(request, "keamanan/log_error.html", {
+        "halaman": halaman(request, qs, per_halaman=25),
+        "q": q,
+        "ringkas": LogError.objects.aggregate(semua=Count("id"), sehari=Count("id", filter=Q(waktu__gte=sehari))),
+        "simpan_hari": log_error.SIMPAN_HARI,
+    })
+
+
+@login_required
+@require_POST
+def log_error_hapus(request, pk):
+    _superuser(request)
+    get_object_or_404(LogError, pk=pk).delete()
+    messages.success(request, "Log error dihapus.")
+    return redirect("accounts:log_error")
+
+
+@login_required
+@require_POST
+def log_error_hapus_semua(request):
+    _superuser(request)
+    jumlah, _ = LogError.objects.all().delete()
+    messages.success(request, f"{jumlah} log error dihapus.")
+    return redirect("accounts:log_error")

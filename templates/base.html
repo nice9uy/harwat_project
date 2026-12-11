@@ -230,8 +230,8 @@ body, which a boosted page change keeps: the stream stays open across pages.
                     {% include "_menu_icon.html" with kunci="ganti_password" %}
                     Ganti Password
                 </a>
-                {% if 'server' in menu_boleh or 'backup' in menu_boleh or 'keamanan' in menu_boleh or 'pemeliharaan' in menu_boleh or request.user.is_superuser %}
-                {# The server's own care: its containers, backups, attacks, maintenance and Django admin (superuser). #}
+                {% if 'server' in menu_boleh or 'backup' in menu_boleh or 'log_error' in menu_boleh or 'keamanan' in menu_boleh or 'pemeliharaan' in menu_boleh or request.user.is_superuser %}
+                {# The server's own care: its containers, backups, errors, attacks, maintenance and Django admin (superuser). #}
                 <p class="px-3 pt-4 pb-1 text-xs font-semibold uppercase tracking-wider text-slate-400">Server</p>
                 {% if 'server' in menu_boleh %}
                 <a href="{% url 'accounts:server' %}" class="flex items-center gap-2 rounded-md px-3 py-2 {% if request.resolver_match.view_name == 'accounts:server' %}bg-white/10 text-gold font-medium{% else %}text-slate-200 hover:bg-white/5{% endif %}">
@@ -243,6 +243,12 @@ body, which a boosted page change keeps: the stream stays open across pages.
                 <a href="{% url 'accounts:backup' %}" class="flex items-center gap-2 rounded-md px-3 py-2 {% if request.resolver_match.view_name == 'accounts:backup' %}bg-white/10 text-gold font-medium{% else %}text-slate-200 hover:bg-white/5{% endif %}">
                     {% include "_menu_icon.html" with kunci="backup" %}
                     Backup
+                </a>
+                {% endif %}
+                {% if 'log_error' in menu_boleh %}
+                <a href="{% url 'accounts:log_error' %}" class="flex items-center gap-2 rounded-md px-3 py-2 {% if menu_aktif == 'log_error' %}bg-white/10 text-gold font-medium{% else %}text-slate-200 hover:bg-white/5{% endif %}">
+                    {% include "_menu_icon.html" with kunci="log_error" %}
+                    Log Error
                 </a>
                 {% endif %}
                 {% for kunci, label in menu_keamanan %}{% if kunci in menu_boleh %}
