@@ -2,7 +2,8 @@
 // - a request someone clicked for that is still waiting after ANTREAN_MS shows
 //   "Server sedang sibuk… dalam antrean" at the top until it is answered;
 // - a request that failed (5xx, 429, timeout, no connection) opens a dialog
-//   whose "Coba lagi" sends the same request again. htmx leaves the page as it
+//   that says why (pesanGagal) and whose "Coba lagi" sends the same request
+//   again. htmx leaves the page as it
 //   was on an error, so whatever was typed or picked (photos too) is still
 //   there and nothing has to be filled in again.
 // So that a full-page form (Pemeriksaan, Perbaikan, Ganti Password, the
@@ -15,6 +16,34 @@
   let ulangi = null;
 
   const el = (id) => document.getElementById(id);
+
+  // The dialog's title and text for each way a request can fail: a 500 is a
+  // bug (stored in Log Error), not a busy server.
+  const PESAN = {
+    error: ['Terjadi kesalahan di server',
+      'Permintaan Anda gagal diproses karena ada kesalahan di server. Kesalahan ini sudah dicatat; bila terus berulang, laporkan ke admin.'],
+    mati: ['Server sedang tidak tersedia',
+      'Server sedang dimulai ulang atau dalam pemeliharaan. Tunggu sebentar lalu coba lagi.'],
+    lambat: ['Server terlalu lama menjawab',
+      'Kemungkinan karena banyak pengguna yang mengirim bersamaan. Tunggu sebentar lalu coba lagi.'],
+    sibuk: ['Server sedang sibuk',
+      'Terlalu banyak permintaan dalam waktu singkat. Tunggu sebentar lalu coba lagi.'],
+    putus: ['Koneksi terputus',
+      'Tidak bisa terhubung ke server. Periksa koneksi internet Anda lalu coba lagi.'],
+  };
+
+  // kode: the HTTP status, or 'timeout' / 'putus' when no answer came.
+  function pesanGagal(kode) {
+    let jenis = 'error';
+    if (kode === 'putus') jenis = 'putus';
+    else if (kode === 'timeout' || kode === 504) jenis = 'lambat';
+    else if (kode === 429) jenis = 'sibuk';
+    else if (kode === 502 || kode === 503) jenis = 'mati';
+    const [judul, isi] = PESAN[jenis];
+    const keterangan = kode === 'putus' ? 'Tanpa koneksi' : kode === 'timeout' ? 'Waktu tunggu habis' : `Kode ${kode}`;
+    return { judul, isi, keterangan };
+  }
+  window.pesanGagal = pesanGagal;
 
   function antrean(tampil) {
     const t = el('antrean-sibuk');
@@ -36,11 +65,13 @@
     return () => htmx.trigger(elt, (pemicu && pemicu.type) || 'click');
   }
 
-  function bukaDialog(keterangan, fn) {
+  function bukaDialog(pesan, fn) {
     const m = el('server-sibuk');
     if (!m) return;
     ulangi = fn;
-    m.querySelector('[data-sibuk-detail]').textContent = keterangan;
+    m.querySelector('[data-sibuk-judul]').textContent = pesan.judul;
+    m.querySelector('[data-sibuk-isi]').textContent = pesan.isi;
+    m.querySelector('[data-sibuk-detail]').textContent = pesan.keterangan;
     m.hidden = false;
     m.querySelector('[data-sibuk-ulang]').focus();
   }
@@ -67,16 +98,16 @@
     }, { once: true });
   });
 
-  function gagal(e, keterangan) {
+  function gagal(e, kode) {
     if (!diklik(e.detail)) return;
-    bukaDialog(keterangan, caraUlang(e.detail));
+    bukaDialog(pesanGagal(kode), caraUlang(e.detail));
   }
   document.addEventListener('htmx:responseError', (e) => {
     const kode = e.detail.xhr.status;
-    if (kode >= 500 || kode === 429) gagal(e, kode === 504 ? 'Waktu tunggu habis (504)' : `Kode ${kode}`);
+    if (kode >= 500 || kode === 429) gagal(e, kode);
   });
-  document.addEventListener('htmx:sendError', (e) => gagal(e, 'Koneksi ke server terputus'));
-  document.addEventListener('htmx:timeout', (e) => gagal(e, 'Waktu tunggu habis'));
+  document.addEventListener('htmx:sendError', (e) => gagal(e, 'putus'));
+  document.addEventListener('htmx:timeout', (e) => gagal(e, 'timeout'));
 
   document.addEventListener('click', (e) => {
     if (e.target.closest('[data-sibuk-ulang]')) {
