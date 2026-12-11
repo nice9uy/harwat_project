@@ -3,7 +3,8 @@
 * Tren Kesiapan: how many vehicles were Siap, Rusak Ringan and Rusak Berat
   each month, and the share that was Siap, overall and per Satuan. A past
   month is read from models.StatusBulanan (the status each vehicle ended the
-  month on); this month is the vehicles' status now.
+  month on, recorded every hour by catat_berkala); this month is the
+  vehicles' status now.
 * Komponen Sering Rusak: the parts inspections found Rusak Ringan or Rusak
   Berat most often in a period, and which Merk/Type is damaged most.
 
@@ -80,19 +81,33 @@ def lengkapi(bulan=BULAN_TREN):
         )
 
 
-_dicatat = None  # the day catat_harian last ran in this process
+_lengkap_hari = None  # the day lengkapi last ran in this process
+_jam_dicatat = None  # the hour this month was last recorded
+_coba_lagi = None  # after a failure: not before this
+JEDA_GAGAL = datetime.timedelta(minutes=30)
 
 
-def catat_harian():
-    """Once a day (the penjadwal container calls it every minute): fill the
-    months still missing, then record this month."""
-    global _dicatat
-    hari_ini = timezone.localdate()
-    if _dicatat == hari_ini:
+def catat_berkala(sekarang=None):
+    """Called every minute by the penjadwal container: fill the months still
+    missing once a day (heavy the first time), and record this month once an
+    hour, so that a month ends on its vehicles' status of its last hour.
+    After a failure, waits JEDA_GAGAL before trying again."""
+    global _lengkap_hari, _jam_dicatat, _coba_lagi
+    sekarang = timezone.localtime(sekarang or timezone.now())
+    if _coba_lagi is not None and sekarang < _coba_lagi:
         return
-    lengkapi()
-    catat_bulan_ini()
-    _dicatat = hari_ini
+    try:
+        if _lengkap_hari != sekarang.date():
+            lengkapi()
+            _lengkap_hari = sekarang.date()
+        jam = sekarang.replace(minute=0, second=0, microsecond=0)
+        if _jam_dicatat != jam:
+            catat_bulan_ini()
+            _jam_dicatat = jam
+        _coba_lagi = None
+    except Exception:
+        _coba_lagi = sekarang + JEDA_GAGAL
+        raise
 
 
 # --- Tren Kesiapan --------------------------------------------------------------

@@ -244,7 +244,9 @@ class JalankanWebDavTests(_Dasar):
         jalur = "/remote.php/dav/files/budi/Backup Harwat"
         _DavPalsu.folder.add(jalur)
         for i in range(3):
-            _DavPalsu.berkas[f"{jalur}/backup-2026010{i + 1}-010000-otomatis.zip"] = b"lama"
+            nama = f"backup-2026010{i + 1}-010000-otomatis.zip"
+            _DavPalsu.berkas[f"{jalur}/{nama}"] = b"lama"
+            RiwayatBackupOtomatis.objects.create(berhasil=True, tujuan="webdav", nama_berkas=nama)  # sent from here
         _DavPalsu.berkas[f"{jalur}/catatan.txt"] = b"punya orang"
         self._atur(tujuan="webdav", simpan=2, folder="Backup Harwat", webdav_url=self.url, webdav_user="budi",
                    webdav_sandi=bo.enkripsi("app-pass"))
@@ -283,6 +285,8 @@ class JalankanS3Tests(_Dasar):
     def test_copy_goes_to_the_bucket_and_old_ones_are_removed_there(self):
         klien = mock.MagicMock()
         kunci = [f"harwat/backup-2026010{i + 1}-010000-otomatis.zip" for i in range(3)] + ["harwat/lain.txt", "harwat/sub/x.zip"]
+        for i in range(3):
+            RiwayatBackupOtomatis.objects.create(berhasil=True, tujuan="s3", nama_berkas=f"backup-2026010{i + 1}-010000-otomatis.zip")
         klien.upload_file.side_effect = lambda berkas, bucket, key: kunci.append(key)
         klien.get_paginator.return_value.paginate.side_effect = lambda **kw: [{"Contents": [{"Key": k} for k in kunci]}]
         self._atur(tujuan="s3", simpan=2, folder="harwat", s3_endpoint="https://s3.contoh.id", s3_bucket="cadangan",

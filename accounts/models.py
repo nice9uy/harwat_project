@@ -1110,7 +1110,7 @@ class KmJadwal(models.Model):
 
 class StatusBulanan(models.Model):
     """A vehicle's status in a month (Analisis Armada's readiness trend,
-    accounts.analisis): this month's row follows the vehicle every day, so
+    accounts.analisis): this month's row follows the vehicle every hour, so
     each past month keeps the status it ended on. Months from before the
     rows existed are worked out once from the inspection history."""
 

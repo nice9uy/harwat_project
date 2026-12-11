@@ -74,7 +74,7 @@ The Backup Otomatis tab (accounts.backup_otomatis): its state, its settings
     <div class="grid gap-4 sm:grid-cols-2">
         {% include "accounts/_bidang_otomatis.html" with f=form.tujuan label="Tujuan" %}
         <div x-show="tujuan !== 'lokal'" x-cloak>
-            {% include "accounts/_bidang_otomatis.html" with f=form.folder label="Folder" bantuan="Folder di tujuan, mis. Backup/Harwat; dibuat bila belum ada." %}
+            {% include "accounts/_bidang_otomatis.html" with f=form.folder label="Folder" bantuan="Folder di tujuan, mis. Backup/Harwat; dibuat bila belum ada. Yang dihapus saat merapikan hanya backup kiriman server ini." %}
         </div>
     </div>
     <div x-show="tujuan === 'webdav'" x-cloak class="grid gap-4 sm:grid-cols-3">

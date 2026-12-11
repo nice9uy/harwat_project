@@ -12,11 +12,12 @@ import logging
 import threading
 import traceback as tb
 
-from django.db import close_old_connections, transaction
+from django.db import close_old_connections, connection, transaction
 from django.utils import timezone
 
 SIMPAN_HARI = 90
-BERSIHKAN_SETIAP = 50  # every 50th stored error drops the ones older than SIMPAN_HARI
+SIMPAN_MAKS = 5000  # at most this many rows: an error anyone can trigger must not fill the table
+BERSIHKAN_SETIAP = 50  # every 50th stored error drops the ones older than SIMPAN_HARI, and beyond SIMPAN_MAKS
 
 _hitung = 0
 _sedang = threading.local()
@@ -45,6 +46,10 @@ def _simpan_di_thread(record):
 def _simpan(record):
     global _hitung
     _sedang.aktif = True  # an error while storing must not be stored again
+    # Under ASGI Django makes the 500 page in a worker thread of its own,
+    # where no request ever closes the connection opened here: close it
+    # again (not one that was already in use, nor inside a transaction).
+    dibuka = connection.connection is None
     try:
         from .batas_login import ip_klien
         from .models import LogError
@@ -65,10 +70,15 @@ def _simpan(record):
         _hitung += 1
         if _hitung % BERSIHKAN_SETIAP == 0:
             LogError.objects.filter(waktu__lt=timezone.now() - datetime.timedelta(days=SIMPAN_HARI)).delete()
+            tepi = LogError.objects.order_by("-id").values_list("id", flat=True)[SIMPAN_MAKS - 1:SIMPAN_MAKS].first()
+            if tepi is not None:
+                LogError.objects.filter(id__lt=tepi).delete()
     except Exception:  # never turn a 500 into a crash of the logging itself
         pass
     finally:
         _sedang.aktif = False
+        if dibuka and not connection.in_atomic_block:
+            connection.close()
 
 
 def _ip(teks):

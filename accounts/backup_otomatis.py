@@ -37,6 +37,7 @@ from .models import BackupOtomatis, RiwayatBackupOtomatis
 SIMPAN_RIWAYAT = 100  # runs kept in the history
 MACET = datetime.timedelta(hours=3)  # a run still "running" after this has died: taken over
 BATAS_WAKTU = 300  # seconds one request to the destination may take
+BATAS_UJI = 15  # Uji Koneksi's: it answers a page, which nginx gives up on sooner
 PENJADWAL_HIDUP = datetime.timedelta(minutes=3)  # the scheduler checks in every minute
 POLA_OTOMATIS = re.compile(r"^backup-\d{8}-\d{6}-otomatis\.zip$")
 BERKAS_UJI = ".harwat-uji-koneksi.txt"
@@ -139,7 +140,7 @@ def kerjakan(atur, manual=False):
         else:
             tujuan.siapkan()
             tujuan.kirim(berkas)
-            _rapikan(tujuan, atur.simpan)
+            _rapikan(tujuan, atur.simpan, baru=berkas.name)
             riwayat.pesan = f"Tersimpan di server ini dan terkirim ke {tujuan.label}."
         riwayat.berhasil = True
     except GagalKirim as galat:
@@ -169,8 +170,14 @@ def _rapikan_lokal(folder, simpan):
         (folder / nama).unlink(missing_ok=True)
 
 
-def _rapikan(tujuan, simpan):
-    for nama in _simpan_terbaru(tujuan.daftar(), simpan):
+def _rapikan(tujuan, simpan, baru):
+    """Thin out the destination's automatic backups to the newest ``simpan``,
+    counting only those this installation sent (its history, and ``baru``,
+    just sent): another server's backups in the same folder are left alone."""
+    milik = set(
+        RiwayatBackupOtomatis.objects.filter(berhasil=True).exclude(nama_berkas="").values_list("nama_berkas", flat=True)
+    ) | {baru}
+    for nama in _simpan_terbaru([n for n in tujuan.daftar() if n in milik], simpan):
         tujuan.hapus(nama)
 
 
@@ -187,7 +194,8 @@ class WebDav:
 
     label = "Nextcloud / WebDAV"
 
-    def __init__(self, url, user, sandi, folder):
+    def __init__(self, url, user, sandi, folder, batas_waktu=BATAS_WAKTU):
+        self.batas_waktu = batas_waktu
         self.dasar = url.strip().rstrip("/") + "/"
         self.folder = _bagian_folder(folder)
         self.auth = "Basic " + base64.b64encode(f"{user}:{sandi}".encode()).decode()
@@ -198,7 +206,7 @@ class WebDav:
     def _minta(self, metode, url, data=None, header=None, boleh=()):
         permintaan = Request(url, data=data, method=metode, headers={"Authorization": self.auth, **(header or {})})
         try:
-            with urlopen(permintaan, timeout=BATAS_WAKTU) as jawaban:
+            with urlopen(permintaan, timeout=self.batas_waktu) as jawaban:
                 return jawaban.read()
         except HTTPError as galat:
             if galat.code in boleh:
@@ -244,7 +252,7 @@ class S3:
 
     label = "penyimpanan S3"
 
-    def __init__(self, atur):
+    def __init__(self, atur, uji=False):
         import boto3
         from botocore.config import Config
 
@@ -258,7 +266,9 @@ class S3:
             aws_access_key_id=atur.s3_access_key,
             aws_secret_access_key=dekripsi(atur.s3_secret),
             config=Config(
-                connect_timeout=30, read_timeout=BATAS_WAKTU, retries={"max_attempts": 3},
+                # Uji Koneksi: one quick try; a backup upload: patient.
+                connect_timeout=BATAS_UJI if uji else 30, read_timeout=BATAS_UJI if uji else BATAS_WAKTU,
+                retries={"max_attempts": 1 if uji else 3},
                 # Self-hosted services rarely have a name per bucket.
                 s3={"addressing_style": "path"} if atur.s3_endpoint else {},
             ),
@@ -297,12 +307,14 @@ class S3:
         self.hapus(BERKAS_UJI)
 
 
-def tujuan_dari(atur):
-    """The destination of the settings ``atur``, or None for "only here"."""
+def tujuan_dari(atur, uji=False):
+    """The destination of the settings ``atur``, or None for "only here".
+    ``uji``: for Uji Koneksi, which gives up after BATAS_UJI seconds."""
     if atur.tujuan == BackupOtomatis.Tujuan.WEBDAV:
-        return WebDav(atur.webdav_url, atur.webdav_user, dekripsi(atur.webdav_sandi), atur.folder)
+        return WebDav(atur.webdav_url, atur.webdav_user, dekripsi(atur.webdav_sandi), atur.folder,
+                      batas_waktu=BATAS_UJI if uji else BATAS_WAKTU)
     if atur.tujuan == BackupOtomatis.Tujuan.S3:
-        return S3(atur)
+        return S3(atur, uji=uji)
     return None
 
 
@@ -375,7 +387,11 @@ class BackupOtomatisForm(forms.ModelForm):
             atur.s3_secret = enkripsi(self.cleaned_data["s3_secret_baru"])
         atur.berikutnya = berikutnya(atur, timezone.now()) if atur.aktif else None
         atur.diubah_oleh = user
-        atur.save()
+        # Only what the page sets: the scheduler's columns (running since,
+        # run now, last seen) may have changed since the page was opened.
+        atur.save(update_fields=[
+            *self._meta.fields, "webdav_sandi", "s3_secret", "berikutnya", "diubah_oleh", "diubah_pada",
+        ])
         return atur
 
 
@@ -423,7 +439,7 @@ def simpan_view(request):
 def uji_view(request):
     _superuser(request)
     atur = pengaturan()
-    tujuan = tujuan_dari(atur)
+    tujuan = tujuan_dari(atur, uji=True)
     if tujuan is None:
         messages.info(request, "Tujuan: hanya di server ini. Tidak ada koneksi yang perlu diuji.")
         return _ke_tab()

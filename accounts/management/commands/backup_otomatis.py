@@ -1,6 +1,6 @@
 """Run Backup Otomatis (accounts.backup_otomatis) when it is due; with
---terus also record Analisis Armada's monthly vehicle status once a day
-(accounts.analisis.catat_harian).
+--terus also record Analisis Armada's monthly vehicle status every hour
+(accounts.analisis.catat_berkala).
 
     python manage.py backup_otomatis          # once: run if due, then stop
     python manage.py backup_otomatis --terus  # the penjadwal container: check every minute
@@ -40,9 +40,9 @@ class Command(BaseCommand):
                     raise
                 self.stderr.write(f"Penjadwal: {type(galat).__name__}: {galat}")
             if terus:
-                # Analisis Armada's monthly status rows, once a day (accounts.analisis).
+                # Analisis Armada's monthly status rows, every hour (accounts.analisis).
                 try:
-                    analisis.catat_harian()
+                    analisis.catat_berkala()
                 except Exception as galat:
                     self.stderr.write(f"Penjadwal (status bulanan): {type(galat).__name__}: {galat}")
             if not terus:
