@@ -2,7 +2,7 @@ from django.urls import path
 from django.views.generic import RedirectView
 
 from . import (
-    aktivasi, backup, daftar, form_group, km_jadwal, laporan, laporan_hapus, laporan_pdf, laporan_tim, keamanan_views, non_kendaraan, pimpinan_tim, pwa, rusak, satuan_io, server, status,
+    aktivasi, backup, backup_otomatis, daftar, form_group, km_jadwal, laporan, laporan_hapus, laporan_pdf, laporan_tim, keamanan_views, non_kendaraan, pimpinan_tim, pwa, rusak, satuan_io, server, status,
     views,
 )
 
@@ -46,6 +46,9 @@ urlpatterns = [
     path("hapus-cache/", pwa.hapus_cache_view, name="hapus_cache"),
     path("hapus-cache/server/", pwa.hapus_cache_server_view, name="hapus_cache_server"),
     path("backup/", backup.backup_view, name="backup"),
+    path("backup/otomatis/", backup_otomatis.simpan_view, name="backup_otomatis"),
+    path("backup/otomatis/uji/", backup_otomatis.uji_view, name="backup_otomatis_uji"),
+    path("backup/otomatis/jalankan/", backup_otomatis.jalankan_view, name="backup_otomatis_jalankan"),
     path("backup/buat/", backup.backup_buat, name="backup_buat"),
     path("backup/unggah/", backup.backup_unggah, name="backup_unggah"),
     path("backup/<str:nama>/pulihkan/", backup.backup_pulihkan, name="backup_pulihkan"),

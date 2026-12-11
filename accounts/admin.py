@@ -6,6 +6,8 @@ from treebeard.forms import movenodeform_factory
 from .models import (
     AktivitasMencurigakan,
     LogError,
+    BackupOtomatis,
+    RiwayatBackupOtomatis,
     IpBlokir,
     Pemeliharaan,
     DraftPerbaikan,
@@ -373,6 +375,20 @@ class AktivitasMencurigakanAdmin(admin.ModelAdmin):
     list_filter = ["jenis", "tingkat"]
     search_fields = ["ip", "path", "user_agent", "detail"]
     date_hierarchy = "waktu"
+
+
+@admin.register(BackupOtomatis)
+class BackupOtomatisAdmin(admin.ModelAdmin):
+    list_display = ["aktif", "frekuensi", "jam", "tujuan", "berikutnya", "penjadwal_terakhir"]
+    # The passwords are encrypted; they are set from the Backup Otomatis tab.
+    readonly_fields = ["webdav_sandi", "s3_secret"]
+
+
+@admin.register(RiwayatBackupOtomatis)
+class RiwayatBackupOtomatisAdmin(admin.ModelAdmin):
+    list_display = ["mulai", "selesai", "berhasil", "manual", "tujuan", "nama_berkas", "ukuran"]
+    list_filter = ["berhasil", "tujuan"]
+    search_fields = ["nama_berkas", "pesan"]
 
 
 @admin.register(LogError)

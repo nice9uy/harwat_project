@@ -1165,6 +1165,74 @@ class AktivitasMencurigakan(models.Model):
         return f"{self.waktu:%Y-%m-%d %H:%M} {self.ip} {self.get_jenis_display()}"
 
 
+class BackupOtomatis(models.Model):
+    """The Backup Otomatis settings (one row, accounts.backup_otomatis): when a
+    backup is made by itself, how many are kept, and where a copy is sent
+    (Nextcloud or any WebDAV server, or an S3 bucket). The passwords are
+    stored encrypted (backup_otomatis.enkripsi)."""
+
+    class Frekuensi(models.TextChoices):
+        HARIAN = "harian", "Setiap hari"
+        MINGGUAN = "mingguan", "Setiap minggu"
+
+    class Tujuan(models.TextChoices):
+        LOKAL = "lokal", "Hanya di server ini"
+        WEBDAV = "webdav", "Nextcloud / WebDAV"
+        S3 = "s3", "Penyimpanan S3"
+
+    aktif = models.BooleanField(default=False)
+    frekuensi = models.CharField(max_length=10, choices=Frekuensi.choices, default=Frekuensi.HARIAN)
+    jam = models.PositiveSmallIntegerField(default=1, help_text="Jam (WIB), 0-23")
+    hari = models.PositiveSmallIntegerField(default=0, help_text="Hari backup mingguan: 0 = Senin ... 6 = Minggu")
+    simpan = models.PositiveSmallIntegerField(default=7, help_text="Backup otomatis yang disimpan, yang lebih lama dihapus")
+    tujuan = models.CharField(max_length=10, choices=Tujuan.choices, default=Tujuan.LOKAL)
+    folder = models.CharField(max_length=200, blank=True, default="harwat-backup")
+    webdav_url = models.URLField(max_length=500, blank=True)
+    webdav_user = models.CharField(max_length=150, blank=True)
+    webdav_sandi = models.TextField(blank=True, help_text="Terenkripsi")
+    s3_endpoint = models.URLField(max_length=500, blank=True)
+    s3_bucket = models.CharField(max_length=100, blank=True)
+    s3_region = models.CharField(max_length=50, blank=True)
+    s3_access_key = models.CharField(max_length=200, blank=True)
+    s3_secret = models.TextField(blank=True, help_text="Terenkripsi")
+    berikutnya = models.DateTimeField(null=True, blank=True)
+    minta_jalan = models.BooleanField(default=False)
+    sedang_jalan_sejak = models.DateTimeField(null=True, blank=True)
+    penjadwal_terakhir = models.DateTimeField(null=True, blank=True)
+    diubah_pada = models.DateTimeField(auto_now=True)
+    diubah_oleh = models.ForeignKey("auth.User", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+
+    class Meta:
+        verbose_name = "Backup Otomatis"
+        verbose_name_plural = "Backup Otomatis"
+
+    def __str__(self):
+        return f"Backup otomatis ({'aktif' if self.aktif else 'mati'})"
+
+
+class RiwayatBackupOtomatis(models.Model):
+    """One run of Backup Otomatis: what was made, and whether its copy arrived.
+    ``berhasil`` is None while it runs."""
+
+    mulai = models.DateTimeField(auto_now_add=True, db_index=True)
+    selesai = models.DateTimeField(null=True, blank=True)
+    berhasil = models.BooleanField(null=True)
+    manual = models.BooleanField(default=False, help_text="Dijalankan dengan tombol Jalankan Sekarang")
+    tujuan = models.CharField(max_length=10, blank=True)
+    nama_berkas = models.CharField(max_length=100, blank=True)
+    ukuran = models.BigIntegerField(default=0)
+    pesan = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-mulai", "-id"]
+        verbose_name = "Riwayat Backup Otomatis"
+        verbose_name_plural = "Riwayat Backup Otomatis"
+
+    def __str__(self):
+        hasil = {True: "berhasil", False: "gagal", None: "berjalan"}[self.berhasil]
+        return f"{self.mulai:%Y-%m-%d %H:%M} {hasil}"
+
+
 class LogError(models.Model):
     """An unhandled exception in a request (a 500), for the Log Error menu:
     stored by accounts.log_error.PencatatError on the django.request logger.

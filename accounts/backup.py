@@ -20,9 +20,11 @@ from django.shortcuts import redirect, render
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
-# backup-<yyyymmdd>-<hhmmss>-<database|lengkap>.<ext>: the only names served or deleted.
-POLA_NAMA = re.compile(r"^backup-\d{8}-\d{6}-(database|lengkap)\.(sqlite3|json|zip)$")
-JENIS = {"database": "Database", "lengkap": "Database + foto"}
+# backup-<yyyymmdd>-<hhmmss>-<database|lengkap|otomatis>.<ext>: the only names served or deleted.
+POLA_NAMA = re.compile(r"^backup-\d{8}-\d{6}-(database|lengkap|otomatis)\.(sqlite3|json|zip)$")
+# "otomatis": made by Backup Otomatis (accounts.backup_otomatis), a zip like
+# "lengkap"; only these are thinned out by it.
+JENIS = {"database": "Database", "lengkap": "Database + foto", "otomatis": "Database + foto (otomatis)"}
 
 
 def _superuser(request):
@@ -69,11 +71,12 @@ def _nama_baru(jenis):
 
 
 def buat(jenis):
-    """Make a backup now; ``jenis``: "database", or "lengkap" for a zip of the
-    database and every uploaded photo. Returns the file."""
+    """Make a backup now; ``jenis``: "database", or "lengkap" (or "otomatis",
+    by Backup Otomatis) for a zip of the database and every uploaded photo.
+    Returns the file."""
     nama = _nama_baru(jenis)
     database = _salin_database(_dir() / nama)
-    if jenis != "lengkap":
+    if jenis == "database":
         return database
     arsip = _dir() / f"{nama}.zip"
     with zipfile.ZipFile(arsip, "w", zipfile.ZIP_DEFLATED) as z:
@@ -212,13 +215,21 @@ def _berkas(nama):
     return berkas
 
 
+def konteks_backup():
+    """What the Backup tab shows: the backups here."""
+    semua = daftar()
+    return {"backup_list": semua, "total": sum(b["ukuran"] for b in semua), "folder": _dir()}
+
+
 @login_required
 def backup_view(request):
+    """Two tabs (?tab=): the backups here, and Backup Otomatis (accounts.backup_otomatis)."""
     _superuser(request)
-    semua = daftar()
-    return render(request, "accounts/backup.html", {
-        "backup_list": semua, "total": sum(b["ukuran"] for b in semua), "folder": _dir(),
-    })
+    if request.GET.get("tab") == "otomatis":
+        from . import backup_otomatis
+
+        return render(request, "accounts/backup.html", {**konteks_backup(), **backup_otomatis.konteks(), "tab": "otomatis"})
+    return render(request, "accounts/backup.html", {**konteks_backup(), "tab": "backup"})
 
 
 @login_required
@@ -228,7 +239,7 @@ def backup_buat(request):
     # One button: everything (database and photos). "database" alone is
     # still made on request (redeploy.sh, before it replaces the containers).
     jenis = request.POST.get("jenis", "lengkap")
-    if jenis not in JENIS:
+    if jenis not in ("database", "lengkap"):
         raise Http404
     try:
         berkas = buat(jenis)

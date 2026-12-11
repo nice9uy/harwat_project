@@ -164,7 +164,8 @@ MENU_VIEWS = {
     },
     "server": {"accounts:server", "accounts:server_partial"},
     "backup": {"accounts:backup", "accounts:backup_buat", "accounts:backup_unduh", "accounts:backup_hapus",
-               "accounts:backup_unggah", "accounts:backup_pulihkan"},
+               "accounts:backup_unggah", "accounts:backup_pulihkan",
+               "accounts:backup_otomatis", "accounts:backup_otomatis_uji", "accounts:backup_otomatis_jalankan"},
     # Unhandled exceptions of requests (accounts/log_error.py).
     "log_error": {"accounts:log_error", "accounts:log_error_hapus", "accounts:log_error_hapus_semua"},
     "form_group": {

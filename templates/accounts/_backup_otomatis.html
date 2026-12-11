@@ -1,0 +1,128 @@
+{% load tz %}
+{% comment %}
+The Backup Otomatis tab (accounts.backup_otomatis): its state, its settings
+(when, how many kept, where a copy goes) and the last runs.
+{% endcomment %}
+{% if not penjadwal_hidup %}
+<div class="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+    {% if atur.penjadwal_terakhir %}
+    <span class="font-semibold">Penjadwal tidak aktif</span> sejak {{ atur.penjadwal_terakhir|localtime|date:"d-m-Y H:i" }}: backup otomatis tidak akan berjalan sampai kontainer <span class="font-mono text-xs">penjadwal</span> hidup lagi.
+    {% else %}
+    <span class="font-semibold">Penjadwal belum berjalan.</span> Backup otomatis dijalankan oleh kontainer <span class="font-mono text-xs">penjadwal</span> (<span class="font-mono text-xs">python manage.py backup_otomatis --terus</span>); jalankan ulang <span class="font-mono text-xs">prod.sh</span> / <span class="font-mono text-xs">dev.sh</span> agar kontainer itu ikut aktif.
+    {% endif %}
+</div>
+{% endif %}
+
+<div class="grid grid-cols-2 gap-3 lg:grid-cols-4">
+    <div class="rounded-xl border p-4 {% if atur.aktif %}border-green-200 bg-green-50 dark:border-green-900/60 dark:bg-green-950/30{% else %}border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800{% endif %}">
+        <p class="text-xs text-slate-500 dark:text-slate-400">Status</p>
+        <p class="mt-1 text-lg font-bold {% if atur.aktif %}text-green-700 dark:text-green-400{% else %}text-slate-500 dark:text-slate-400{% endif %}">{% if sedang_jalan %}Sedang berjalan…{% elif atur.aktif %}Aktif{% else %}Tidak aktif{% endif %}</p>
+    </div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+        <p class="text-xs text-slate-500 dark:text-slate-400">Berikutnya</p>
+        <p class="mt-1 text-lg font-bold tabular-nums text-navy dark:text-slate-100">{% if atur.aktif and atur.berikutnya %}{{ atur.berikutnya|localtime|date:"d-m-Y H:i" }}{% else %}—{% endif %}</p>
+    </div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+        <p class="text-xs text-slate-500 dark:text-slate-400">Terakhir</p>
+        {% with r=riwayat.0 %}
+        {% if r %}
+        <p class="mt-1 text-lg font-bold {% if r.berhasil %}text-green-700 dark:text-green-400{% elif r.berhasil is None %}text-amber-600 dark:text-amber-400{% else %}text-red-600 dark:text-red-400{% endif %}">{% if r.berhasil %}Berhasil{% elif r.berhasil is None %}Berjalan{% else %}Gagal{% endif %}</p>
+        <p class="text-xs tabular-nums text-slate-500 dark:text-slate-400">{{ r.mulai|localtime|date:"d-m-Y H:i" }}</p>
+        {% else %}<p class="mt-1 text-lg font-bold text-slate-400">—</p>{% endif %}
+        {% endwith %}
+    </div>
+    <div class="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+        <p class="text-xs text-slate-500 dark:text-slate-400">Tujuan</p>
+        <p class="mt-1 text-lg font-bold text-navy dark:text-slate-100">{{ atur.get_tujuan_display }}</p>
+    </div>
+</div>
+
+<form method="post" action="{% url 'accounts:backup_otomatis' %}"
+      x-data="{ tujuan: '{{ form.tujuan.value|default_if_none:''|escapejs }}', frekuensi: '{{ form.frekuensi.value|default_if_none:''|escapejs }}' }"
+      class="space-y-4 rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-800">
+    {% csrf_token %}
+    {% if form.non_field_errors %}
+    <div class="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700 dark:border-red-800 dark:bg-red-950/40 dark:text-red-300">{% for e in form.non_field_errors %}{{ e }}{% endfor %}</div>
+    {% endif %}
+
+    <div class="flex items-center gap-3">
+        {% include "_ikon_dialog.html" with jenis="pulihkan" %}
+        <div>
+            <h2 class="text-base font-semibold text-navy dark:text-slate-100">Jadwal</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Backup database + semua foto dibuat sendiri pada waktu yang diatur (WIB).</p>
+        </div>
+    </div>
+    <label class="inline-flex items-center gap-2 text-sm font-medium text-slate-700 dark:text-slate-200">
+        {{ form.aktif }} Aktifkan backup otomatis
+    </label>
+    <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {% include "accounts/_bidang_otomatis.html" with f=form.frekuensi label="Frekuensi" %}
+        <div x-show="frekuensi === 'mingguan'" x-cloak>
+            {% include "accounts/_bidang_otomatis.html" with f=form.hari label="Hari" %}
+        </div>
+        {% include "accounts/_bidang_otomatis.html" with f=form.jam label="Jam" %}
+        {% include "accounts/_bidang_otomatis.html" with f=form.simpan label="Simpan" bantuan="Jumlah backup otomatis terbaru yang disimpan; yang lebih lama dihapus." %}
+    </div>
+
+    <div class="flex items-center gap-3 border-t border-slate-200 pt-4 dark:border-slate-700">
+        {% include "_ikon_dialog.html" with jenis="keamanan" %}
+        <div>
+            <h2 class="text-base font-semibold text-navy dark:text-slate-100">Salin ke tempat lain</h2>
+            <p class="text-xs text-slate-500 dark:text-slate-400">Backup selalu disimpan di server ini; salinannya dikirim ke tujuan di bawah agar tetap aman bila server rusak.</p>
+        </div>
+    </div>
+    <div class="grid gap-4 sm:grid-cols-2">
+        {% include "accounts/_bidang_otomatis.html" with f=form.tujuan label="Tujuan" %}
+        <div x-show="tujuan !== 'lokal'" x-cloak>
+            {% include "accounts/_bidang_otomatis.html" with f=form.folder label="Folder" bantuan="Folder di tujuan, mis. Backup/Harwat; dibuat bila belum ada." %}
+        </div>
+    </div>
+    <div x-show="tujuan === 'webdav'" x-cloak class="grid gap-4 sm:grid-cols-3">
+        <div class="sm:col-span-3">
+            {% include "accounts/_bidang_otomatis.html" with f=form.webdav_url label="Alamat WebDAV" bantuan="Nextcloud: buka Files → Pengaturan (kiri bawah) → salin alamat WebDAV." %}
+        </div>
+        {% include "accounts/_bidang_otomatis.html" with f=form.webdav_user label="Username" %}
+        <div class="sm:col-span-2">
+            {% include "accounts/_bidang_otomatis.html" with f=form.webdav_sandi_baru label="App password" bantuan="Buat di Nextcloud: Pengaturan → Keamanan → Buat app password baru. Disimpan terenkripsi." %}
+        </div>
+    </div>
+    <div x-show="tujuan === 's3'" x-cloak class="grid gap-4 sm:grid-cols-2">
+        {% include "accounts/_bidang_otomatis.html" with f=form.s3_endpoint label="Endpoint" bantuan="MinIO, Backblaze B2, Wasabi, dll.; kosongkan untuk AWS S3." %}
+        {% include "accounts/_bidang_otomatis.html" with f=form.s3_bucket label="Bucket" %}
+        {% include "accounts/_bidang_otomatis.html" with f=form.s3_region label="Region" %}
+        {% include "accounts/_bidang_otomatis.html" with f=form.s3_access_key label="Access key" %}
+        <div class="sm:col-span-2">
+            {% include "accounts/_bidang_otomatis.html" with f=form.s3_secret_baru label="Secret key" bantuan="Disimpan terenkripsi." %}
+        </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-3 border-t border-slate-200 pt-4 dark:border-slate-700">
+        <button type="submit" class="rounded-md bg-green-600 px-4 py-2 text-sm font-medium text-white hover:bg-green-700 focus:outline-none focus:ring-2 focus:ring-gold/50">Simpan Pengaturan</button>
+        <button type="submit" form="form-uji-koneksi" class="rounded-md border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700">Uji Koneksi</button>
+        <button type="submit" form="form-jalankan" class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">Jalankan Sekarang</button>
+        <p class="text-xs text-slate-500 dark:text-slate-400">Uji Koneksi dan Jalankan Sekarang memakai pengaturan yang sudah disimpan.</p>
+    </div>
+</form>
+<form id="form-uji-koneksi" method="post" action="{% url 'accounts:backup_otomatis_uji' %}">{% csrf_token %}</form>
+<form id="form-jalankan" method="post" action="{% url 'accounts:backup_otomatis_jalankan' %}">{% csrf_token %}</form>
+
+<div class="overflow-x-auto rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-800">
+    <table class="w-full text-left text-sm">
+        <thead class="border-b border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400">
+            <tr><th class="px-4 py-2 font-medium">Mulai</th><th class="px-4 py-2 font-medium">Hasil</th><th class="px-4 py-2 font-medium">File</th><th class="px-4 py-2 font-medium">Ukuran</th><th class="px-4 py-2 font-medium">Keterangan</th></tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
+            {% for r in riwayat %}
+            <tr class="align-top">
+                <td class="whitespace-nowrap px-4 py-2 tabular-nums text-slate-600 dark:text-slate-300">{{ r.mulai|localtime|date:"d-m-Y H:i" }}{% if r.manual %}<br><span class="text-xs text-slate-400">manual</span>{% endif %}</td>
+                <td class="px-4 py-2"><span class="rounded-full px-2 py-0.5 text-xs font-semibold {% if r.berhasil %}bg-green-100 text-green-700 dark:bg-green-900/50 dark:text-green-300{% elif r.berhasil is None %}bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-300{% else %}bg-red-100 text-red-700 dark:bg-red-900/50 dark:text-red-300{% endif %}">{% if r.berhasil %}Berhasil{% elif r.berhasil is None %}Berjalan{% else %}Gagal{% endif %}</span></td>
+                <td class="whitespace-nowrap px-4 py-2 font-mono text-xs text-navy dark:text-slate-100">{{ r.nama_berkas|default:"—" }}</td>
+                <td class="whitespace-nowrap px-4 py-2 tabular-nums">{% if r.ukuran %}{{ r.ukuran|filesizeformat }}{% else %}—{% endif %}</td>
+                <td class="max-w-md break-words px-4 py-2 text-xs text-slate-600 dark:text-slate-300">{{ r.pesan|default:"—" }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="5" class="px-4 py-6 text-center text-slate-400 dark:text-slate-500">Belum ada backup otomatis yang berjalan.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

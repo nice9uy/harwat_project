@@ -110,6 +110,27 @@ services:
       - static-sync
     restart: unless-stopped
 
+  # Backup Otomatis (accounts/backup_otomatis.py): checks once a minute and
+  # makes the scheduled backup (and the one asked for with Jalankan
+  # Sekarang), then sends a copy to Nextcloud / S3. One run is claimed under
+  # a row lock, so a second scheduler would do no harm. No port.
+  penjadwal:
+    build:
+      context: ..
+      dockerfile: Containerfile
+      target: final
+    env_file:
+      - ../.env.prod
+    command: ["python", "manage.py", "backup_otomatis", "--terus"]
+    volumes:
+      # The same backups the Backup menu lists.
+      - backup-data:/app/backup
+    depends_on:
+      - postgres
+      - pgbouncer
+      - garage
+    restart: unless-stopped
+
   # The Server menu's read-only window on Podman (podman/podman-api.conf):
   # it holds the host's Podman socket so that the app never does. Not
   # published: only the app containers reach it, at http://podman-api:2375.
