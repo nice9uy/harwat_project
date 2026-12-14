@@ -87,6 +87,144 @@ Yang dikirim dari mesin pengembangan hanya yang sudah di-commit. Password SSH di
 Skrip berhenti dengan pesan bila server punya commit yang tidak ada di mesin ini, atau bila
 aplikasi tidak menjawab setelah dipasang.
 
+## Daftar perintah produksi
+
+Semua perintah dijalankan di server, dari folder proyek (mis. `~/harwat_project`). Nama
+kontainer berawalan `podman_` (`podman_app1_1`, `podman_nginx_1`, `podman_postgres_1`, dan
+seterusnya). Perintah `manage.py` dijalankan di `podman_app1_1`; ketiga replika aplikasi
+memakai database yang sama, jadi cukup di satu kontainer.
+
+### Pemasangan pertama di server baru
+
+```bash
+git clone https://github.com/nice9uy/harwat_project.git
+cd harwat_project
+./prod.sh                                   # memasang komponen, membuat .env.prod, menjalankan semuanya
+nano .env.prod                              # isi DJANGO_ALLOWED_HOSTS dan VPN_SERVER_ENDPOINT
+./prod.sh                                   # jalankan ulang agar pengaturan itu terpakai
+podman exec -it podman_app1_1 python manage.py createsuperuser
+```
+
+Database baru selalu kosong: **belum ada satu pengguna pun**, jadi superuser pertama harus
+dibuat dengan `createsuperuser` (username, email boleh kosong, password dua kali). Setelah itu
+buka `https://<alamat-server>:8443/login/`. Akun Admin, Pimpinan, dan tim dibuat dari dalam
+aplikasi oleh superuser.
+
+Agar kontainer hidup lagi setelah server reboot, sekali saja:
+
+```bash
+sudo loginctl enable-linger "$(id -un)"
+```
+
+Bila firewall `ufw` aktif, buka port aplikasi dan VPN:
+
+```bash
+sudo ufw allow 8000/tcp     # HTTP
+sudo ufw allow 8443/tcp     # HTTPS
+sudo ufw allow 51820/udp    # WireGuard (VPN_PORT)
+sudo ufw status
+```
+
+### Memperbarui dan menjalankan ulang
+
+```bash
+./redeploy.sh                 # backup database, git pull, ./prod.sh, cek aplikasi menjawab
+./redeploy.sh --tanpa-pull    # sama, tanpa git pull
+git pull && ./prod.sh         # cara manual (tanpa backup otomatis sebelum memasang)
+```
+
+Mematikan seluruh aplikasi (data di volume tetap ada; hidupkan lagi dengan `./prod.sh`):
+
+```bash
+podman-compose --env-file .env.prod -f podman/compose.yml -f podman/compose.prod.yml down
+```
+
+Jangan menambah `-v` pada `down`: itu menghapus volume, termasuk database, foto, dan backup.
+
+Menjalankan ulang satu kontainer saja:
+
+```bash
+podman restart podman_nginx_1
+podman restart podman_app1_1 podman_app2_1 podman_app3_1
+```
+
+### Memeriksa keadaan
+
+```bash
+podman ps -a --format '{{.Names}}\t{{.Status}}'      # semua kontainer dan statusnya
+podman logs -f --tail 100 podman_app1_1                # log aplikasi (Ctrl+C untuk keluar)
+podman logs --tail 50 podman_nginx_1                   # log nginx
+podman stats --no-stream                               # pemakaian CPU dan memori
+ss -ltn | grep -E ':(8000|8443)'                       # nginx mendengarkan di port aplikasi?
+curl -sk -o /dev/null -w '%{http_code}\n' https://127.0.0.1:8443/   # 302 = aplikasi menjawab
+```
+
+Galat aplikasi juga tercatat di menu **Log Error** (khusus superuser).
+
+Bila nginx berstatus `Created` dan port 8000/8443 tidak terbuka, `prod.sh` berhenti sebelum
+selesai. Jalankan `./prod.sh` lagi dan perhatikan pesan galatnya.
+
+### Pengguna
+
+```bash
+podman exec -it podman_app1_1 python manage.py createsuperuser             # superuser baru
+podman exec -it podman_app1_1 python manage.py changepassword <username>   # ganti password
+podman exec podman_app1_1 python manage.py buka_blokir_ip 203.0.113.7      # buka blokir satu IP/CIDR
+podman exec podman_app1_1 python manage.py buka_blokir_ip --semua          # buka semua blokir IP
+podman exec podman_app1_1 python manage.py samakan_satuan_tim              # tampilkan anggota yang satuannya beda dari Ketua Tim
+podman exec podman_app1_1 python manage.py samakan_satuan_tim --terapkan   # samakan sungguhan
+```
+
+### Database
+
+```bash
+podman exec podman_app1_1 python manage.py migrate --noinput         # migrasi (prod.sh menjalankannya)
+podman exec podman_app1_1 python manage.py showmigrations --plan     # [ ] = migrasi yang belum jalan
+podman exec -it podman_postgres_1 psql -U bmn_harwat -d bmn_harwat   # konsol SQL (\q untuk keluar)
+podman exec podman_postgres_1 psql -U bmn_harwat -d bmn_harwat -c "select client_addr, state from pg_stat_replication"
+```
+
+### Backup
+
+Backup dibuat dan dipulihkan dari menu **Backup** (khusus superuser). Tab **Backup Otomatis**
+mengatur jadwal dan salinan ke Nextcloud/WebDAV atau S3; kontainer `podman_penjadwal_1`
+menjalankannya. Dari terminal:
+
+```bash
+podman exec podman_app1_1 python manage.py shell -c "from accounts import backup; print(backup.buat('database').name)"   # database saja
+podman exec podman_app1_1 python manage.py shell -c "from accounts import backup; print(backup.buat('lengkap').name)"    # database + foto
+podman exec podman_app1_1 python manage.py backup_otomatis           # jalankan backup otomatis bila sudah waktunya
+podman exec podman_app1_1 ls -lh /app/backup                         # daftar backup
+podman cp podman_app1_1:/app/backup/<nama-berkas> ~/                  # salin satu backup ke luar kontainer
+podman logs --tail 50 podman_penjadwal_1                             # log penjadwal backup otomatis
+```
+
+Cadangkan juga `.env.prod` dan folder `podman/tls/`: keduanya tidak ada di backup aplikasi
+maupun di git. `.env.prod` menyimpan kunci Django (yang juga mengenkripsi sandi Nextcloud/S3
+Backup Otomatis), password database, kunci Garage, dan kunci WireGuard.
+
+### Data dan perawatan lain
+
+```bash
+podman exec podman_app1_1 python manage.py impor_satuan              # isi daftar Kodam/Korem/Kodim/Koramil (aman diulang)
+podman exec podman_app1_1 python manage.py hitung_status_kendaraan   # hitung ulang status Siap/Rusak Ringan/Rusak Berat
+podman exec podman_app1_1 python manage.py vpn_server_conf           # tulis ulang wg0.conf dari peer di database
+podman exec podman_app1_1 python manage.py impor_media /app/migrasi-media   # salin foto lama ke Garage
+podman exec podman_app1_1 python manage.py impor_sqlite              # salin SQLite lama ke PostgreSQL (hanya database kosong)
+./scripts/perbarui-tls.sh                                            # perbarui sertifikat HTTPS sekarang
+./scripts/build-css.sh                                               # bangun ulang CSS (Tailwind)
+```
+
+### Pengembangan (`./dev.sh`)
+
+Kontainer dev bernama `podman_app_1`:
+
+```bash
+podman exec -it podman_app_1 python manage.py createsuperuser
+podman exec podman_app_1 python manage.py migrate
+podman logs -f podman_app_1
+```
+
 ## HTTPS (mkcert)
 
 Produksi melayani HTTP di port 8000 dan HTTPS di port 8443. Sertifikatnya dibuat otomatis oleh
@@ -142,7 +280,9 @@ Lalu jalankan `./prod.sh` (atau `./redeploy.sh`). `prod.sh` berhenti dengan pesa
   lalu arahkan `DB_HOST` milik `pgbouncer` ke replica itu. Tidak ada yang melakukannya otomatis.
 - **Foto** — disimpan di bucket Garage (`harwat_main/storage.py`) dan disajikan lewat
   `/media/...` hanya untuk pengguna yang sudah login.
-- **Backup** — dibuat dari menu Backup (khusus superuser), tersimpan di volume backup.
+- **Backup** — dibuat dari menu Backup (khusus superuser), tersimpan di volume backup
+  (`/app/backup` di kontainer aplikasi). Tab Backup Otomatis membuatnya terjadwal dan bisa
+  mengirim salinan ke Nextcloud/WebDAV atau S3.
 - **Pindahan dari susunan lama** — jalan pertama `./prod.sh` menyalin foto dari kontainer lama
   ke `migrasi/media/`, lalu `manage.py impor_sqlite` (SQLite lama → PostgreSQL, hanya ke
   database kosong) dan `manage.py impor_media` (foto → Garage). Aman diulang.
@@ -204,5 +344,5 @@ mengubah kode, bandingkan daftar test yang gagal sebelum dan sesudahnya.
 | `harwat_main/` | Pengaturan Django, URL, penyimpanan foto |
 | `templates/`, `static/` | Tampilan (HTMX, Alpine.js, Tailwind) |
 | `podman/` | Berkas compose, nginx, PostgreSQL, Garage, WireGuard |
-| `scripts/` | `build-css.sh`, `pasang-komponen.sh` |
+| `scripts/` | `build-css.sh`, `pasang-komponen.sh`, `siapkan-tls.sh`, `perbarui-tls.sh` |
 | `docs/` | Catatan rancangan infrastruktur |
