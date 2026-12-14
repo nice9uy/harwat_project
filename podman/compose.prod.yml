@@ -103,11 +103,19 @@ services:
       # the host lets this user open them).
       - "${PORT_HTTP:-8000}:8000"
       - "${PORT_HTTPS:-8443}:8443"
+    # static-sync copies the files and exits at once. podman-compose reads a
+    # bare dependency as "wait until it is running", which a container that
+    # has already finished never is: `up` hung there and nginx stayed in
+    # Created. Wait for it to finish instead.
     depends_on:
-      - app1
-      - app2
-      - app3
-      - static-sync
+      app1:
+        condition: service_started
+      app2:
+        condition: service_started
+      app3:
+        condition: service_started
+      static-sync:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   # Backup Otomatis (accounts/backup_otomatis.py): checks once a minute and
