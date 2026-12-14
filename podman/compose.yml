@@ -40,11 +40,10 @@ services:
 
   garage:
     image: docker.io/dxflrs/garage:v2.3.0
-    ports:
-      - "3900:3900"
-      - "3901:3901"
-      - "3902:3902"
-      - "3903:3903"
+    # No published ports. The app reaches it on the compose network
+    # (http://garage:3900) and the browser gets photos from /media/ through
+    # the app, so nothing outside needs it. Publishing 3900-3903 put the S3
+    # API, the RPC port and the admin API on every address of the host.
     volumes:
       - garage-data:/var/lib/garage/data
       - garage-meta:/var/lib/garage/meta
