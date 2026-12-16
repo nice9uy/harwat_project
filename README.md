@@ -59,7 +59,9 @@ PASANG_SIMULASI=1 bash -c 'source scripts/pasang-komponen.sh; pasang_komponen po
   database, kunci Garage, kunci WireGuard). **Cadangkan berkas ini**; ia tidak masuk git.
   Jalan berikutnya hanya menambah pengaturan yang belum ada dan tidak pernah menimpa isinya.
 - Isi sendiri di `.env.prod`:
-  - `DJANGO_ALLOWED_HOSTS` — nama domain atau IP server (bawaan hanya `localhost,127.0.0.1`).
+  - `DJANGO_ALLOWED_HOSTS` — tambahkan nama domain atau IP publik bila ada. Nama mesin dan semua
+    IP-nya ditambahkan sendiri setiap `./prod.sh` dijalankan, jadi bila IP server berganti
+    (DHCP), cukup jalankan `./prod.sh` lagi; tanpa itu alamat baru dijawab `Bad Request (400)`.
   - `VPN_SERVER_ENDPOINT=<ip-publik>:51820` — tanpa ini config VPN anggota tidak bisa dipakai.
 - Setelah kontainer hidup, skrip menjalankan migrasi, menulis config server WireGuard, mengisi
   daftar satuan (Kodam, Korem, Kodim, Koramil), dan menghitung ulang status kendaraan.
@@ -100,7 +102,7 @@ memakai database yang sama, jadi cukup di satu kontainer.
 git clone https://github.com/nice9uy/harwat_project.git
 cd harwat_project
 ./prod.sh                                   # memasang komponen, membuat .env.prod, menjalankan semuanya
-nano .env.prod                              # isi DJANGO_ALLOWED_HOSTS dan VPN_SERVER_ENDPOINT
+nano .env.prod                              # isi VPN_SERVER_ENDPOINT (dan domain di DJANGO_ALLOWED_HOSTS)
 ./prod.sh                                   # jalankan ulang agar pengaturan itu terpakai
 podman exec -it podman_app1_1 python manage.py createsuperuser
 ```

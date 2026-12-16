@@ -120,6 +120,32 @@ elif ! grep -q "^VPN_SERVER_ENDPOINT=." .env.prod; then
     echo "PERHATIAN: isi VPN_SERVER_ENDPOINT=<ip-publik>:51820 di .env.prod, tanpa itu config peer tidak bisa dipakai."
     echo "           (dari luar kantor: router harus meneruskan UDP 51820 ke mesin ini)"
 fi
+
+# This machine's name and addresses join DJANGO_ALLOWED_HOSTS on every run,
+# not only the first: a server that got a new address from DHCP answered
+# every request on it with Bad Request (400) until the address was added by
+# hand. Entries already there (a domain, an old address) are kept; "*" is
+# left alone. An IPv6 address goes in brackets, the form Django compares.
+HOSTS_LAMA="$(grep '^DJANGO_ALLOWED_HOSTS=' .env.prod | tail -n1 | cut -d= -f2- || true)"
+HOSTS_BARU="$HOSTS_LAMA"
+if [ "$HOSTS_LAMA" != "*" ]; then
+    # shellcheck disable=SC2046
+    for nama in localhost 127.0.0.1 $(hostname 2>/dev/null) $(hostname -I 2>/dev/null); do
+        case "$nama" in *:*) nama="[$nama]" ;; esac
+        case ",$HOSTS_BARU," in
+            *",$nama,"*) ;;
+            *) HOSTS_BARU="${HOSTS_BARU:+$HOSTS_BARU,}$nama" ;;
+        esac
+    done
+fi
+if [ "$HOSTS_BARU" != "$HOSTS_LAMA" ]; then
+    if grep -q '^DJANGO_ALLOWED_HOSTS=' .env.prod; then
+        sed -i "s|^DJANGO_ALLOWED_HOSTS=.*|DJANGO_ALLOWED_HOSTS=${HOSTS_BARU}|" .env.prod
+    else
+        echo "DJANGO_ALLOWED_HOSTS=${HOSTS_BARU}" >> .env.prod
+    fi
+    echo ".env.prod: DJANGO_ALLOWED_HOSTS sekarang ${HOSTS_BARU}"
+fi
 set -a
 source .env.prod
 set +a
@@ -336,6 +362,12 @@ echo
 echo "Kontainer yang berjalan:"
 podman ps --filter "label=io.podman.compose.project=${PROYEK}" --format '  {{.Names}}  {{.Status}}'
 ALAMAT_IP=$(hostname -I 2>/dev/null | awk '{print $1}')
+# The server's VPN address: the first of VPN_SUBNET (as scripts/perbarui-tls.sh
+# works it out). It was only set in that script, so under `set -u` the line
+# below stopped the run with "ALAMAT_VPN: unbound variable" at its very end.
+ALAMAT_VPN="${VPN_SUBNET:-10.13.0.0/19}"
+ALAMAT_VPN="${ALAMAT_VPN%%/*}"
+ALAMAT_VPN="${ALAMAT_VPN%.*}.$(( ${ALAMAT_VPN##*.} + 1 ))"
 echo "Selesai. Aplikasi: http://localhost${HTTP_PORT_TEKS}${ALAMAT_IP:+ | http://$ALAMAT_IP${HTTP_PORT_TEKS}}"
 echo "         HTTPS:    https://localhost${HTTPS_PORT_TEKS}${ALAMAT_IP:+ | https://$ALAMAT_IP${HTTPS_PORT_TEKS}}"
 [ "${VPN_AKTIF:-1}" = "0" ] || echo "         Lewat VPN: https://${ALAMAT_VPN}:8443"
