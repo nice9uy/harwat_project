@@ -1321,12 +1321,15 @@ class Pemeliharaan(models.Model):
 class KehadiranPengguna(models.Model):
     """When a signed-in user last opened a page (accounts.kehadiran), for the
     Server page's count of who is online. One row per user, written at most
-    once a minute per app process and removed at logout."""
+    once a minute per app process."""
 
     user = models.OneToOneField(
         "auth.User", on_delete=models.CASCADE, primary_key=True, related_name="kehadiran"
     )
+    # When their latest noted request began.
     terakhir = models.DateTimeField(db_index=True)
+    # When they last logged out: only activity that began after it counts.
+    keluar = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         verbose_name = "Kehadiran Pengguna"

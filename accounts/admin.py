@@ -411,7 +411,7 @@ class LogErrorAdmin(admin.ModelAdmin):
 
 @admin.register(KehadiranPengguna)
 class KehadiranPenggunaAdmin(admin.ModelAdmin):
-    list_display = ["user", "terakhir"]
+    list_display = ["user", "terakhir", "keluar"]
     search_fields = ["user__username"]
     raw_id_fields = ["user"]
 
