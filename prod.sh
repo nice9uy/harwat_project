@@ -233,6 +233,36 @@ if command -v loginctl >/dev/null 2>&1; then
     systemctl --user enable podman-restart.service >/dev/null 2>&1 || true
 fi
 
+# podman-restart.service only starts containers whose restart policy is
+# "always", and the compose files give every service "unless-stopped": after
+# a reboot nothing came back. harwat.service starts this project's containers
+# when the user's systemd starts (at boot, through linger). `podman start`
+# brings up their dependencies first and runs the one-shot static-sync again
+# before nginx, which requires it. Not started now: `up` below does that.
+if command -v systemctl >/dev/null 2>&1 && systemctl --user show-environment >/dev/null 2>&1; then
+    UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+    mkdir -p "$UNIT_DIR"
+    # Quoted heredoc: written as is. "$$" is systemd's escape for "$".
+    cat > "$UNIT_DIR/harwat.service" <<'UNIT'
+[Unit]
+Description=Harwat: nyalakan kontainer produksi saat server menyala
+After=podman-restart.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+TimeoutStartSec=600
+ExecStart=/bin/sh -c 'ids=$$(podman ps -aq --filter label=io.podman.compose.project=podman --filter restart-policy=unless-stopped); [ -z "$$ids" ] || exec podman start $$ids'
+
+[Install]
+WantedBy=default.target
+UNIT
+    systemctl --user daemon-reload
+    systemctl --user enable harwat.service >/dev/null 2>&1 \
+        && echo "harwat.service aktif: kontainer dinyalakan lagi setelah server reboot." \
+        || echo "PERHATIAN: harwat.service tidak bisa diaktifkan; setelah reboot jalankan ./prod.sh."
+fi
+
 # The Podman API socket the podman-api relay reads the container list from
 # (best effort: without it only the Server menu's list stays empty).
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"

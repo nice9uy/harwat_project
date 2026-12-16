@@ -112,10 +112,20 @@ dibuat dengan `createsuperuser` (username, email boleh kosong, password dua kali
 buka `https://<alamat-server>:8443/login/`. Akun Admin, Pimpinan, dan tim dibuat dari dalam
 aplikasi oleh superuser.
 
-Agar kontainer hidup lagi setelah server reboot, sekali saja:
+Setelah server reboot, aplikasi menyala sendiri: `./prod.sh` memasang user service
+`harwat.service` yang menjalankan semua kontainer proyek saat server menyala. Syaratnya
+pengguna server "linger" (prod.sh mencoba mengaktifkannya; bila gagal, sekali saja):
 
 ```bash
 sudo loginctl enable-linger "$(id -un)"
+```
+
+Memeriksa:
+
+```bash
+systemctl --user status harwat.service           # active (exited) = kontainer sudah dinyalakan
+journalctl --user -u harwat.service -n 30        # log menyalakan kontainer saat boot
+loginctl show-user "$(id -un)" -p Linger         # harus Linger=yes
 ```
 
 Bila firewall `ufw` aktif, buka port aplikasi dan VPN:
