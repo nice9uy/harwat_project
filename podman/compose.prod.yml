@@ -94,6 +94,8 @@ services:
     image: docker.io/library/nginx:1.30-alpine
     volumes:
       - ../podman/nginx.conf:/etc/nginx/nginx.conf:ro
+      # The "Aplikasi sedang dimulai" page shown while the app starts.
+      - ../podman/halaman:/etc/nginx/halaman:ro
       - static-data:/usr/share/nginx/static:ro
       # The HTTPS certificate and its authority (scripts/siapkan-tls.sh).
       - ../podman/tls:/etc/nginx/tls:ro

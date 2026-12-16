@@ -1,0 +1,29 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- Served by nginx (podman/nginx.conf) while the app containers are still
+     starting, right after a reboot or ./prod.sh. Reloads itself. -->
+<meta http-equiv="refresh" content="5">
+<title>Aplikasi sedang dimulai</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+         font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; }
+  main { max-width: 28rem; padding: 2rem; text-align: center; }
+  h1 { font-size: 1.25rem; margin: 0 0 .75rem; }
+  p { margin: 0; color: #94a3b8; line-height: 1.5; }
+  .putar { width: 2rem; height: 2rem; margin: 0 auto 1.25rem; border: 3px solid #334155;
+           border-top-color: #eab308; border-radius: 50%; animation: putar 1s linear infinite; }
+  @keyframes putar { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .putar { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="putar" aria-hidden="true"></div>
+  <h1>Aplikasi sedang dimulai</h1>
+  <p>Server baru saja dinyalakan atau diperbarui. Halaman ini memuat ulang sendiri dalam beberapa detik.</p>
+</main>
+</body>
+</html>
