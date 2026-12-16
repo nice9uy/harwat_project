@@ -31,7 +31,9 @@ Yang dikerjakan kedua skrip secara otomatis, sehingga tidak perlu disiapkan dulu
    apt, dnf, yum, zypper, pacman, apk. Pemasangan memakai `sudo`, jadi bisa meminta password.
    Mesin yang sudah lengkap tidak diubah apa pun.
 2. **Membangun CSS** (`scripts/build-css.sh`) bila `static/dist/output.css` belum ada.
-   Binary Tailwind diunduh sendiri ke `bin/`.
+   Binary Tailwind diunduh sendiri ke `bin/` dan dicek SHA-256-nya terhadap nilai yang
+   tercatat di skrip; binary yang tidak cocok tidak dipakai. Versi lain
+   (`TAILWIND_VERSION`) butuh `TAILWIND_SHA256` dari `sha256sums.txt` rilis itu.
 3. **Mematikan kontainer yang sedang berjalan**, lalu menjalankannya ulang. Hanya kontainer
    aplikasi ini yang disentuh; kontainer proyek lain dan semua volume (data) dibiarkan.
 4. **Menjalankan migrasi database.**
