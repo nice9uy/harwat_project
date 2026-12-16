@@ -207,3 +207,49 @@ class MenuAnalisisTests(_Data):
             self.client.get(self.url)
             self.client.get(self.url, {"tab": "komponen"})
         self.assertEqual(len(sedikit), len(banyak))
+
+
+class SatuanBawaanTests(_Data):
+    """The Satuan field starts on the unit of the user's own account."""
+
+    def setUp(self):
+        super().setUp()
+        self.root = User.objects.create_superuser(username="root", password="rahasia-123")
+        self.url = reverse("accounts:analisis")
+        self.client.login(username="root", password="rahasia-123")
+
+    def _beri_satuan(self, satuan):
+        self.root.publik.satuan = satuan
+        self.root.publik.save(update_fields=["satuan"])
+
+    def test_opens_on_the_users_own_unit(self):
+        self._beri_satuan(self.satuan_b)
+        self._kendaraan("B 1 AA")  # Satuan A
+        self._kendaraan("B 2 BB", penambah=self.orang_b)  # Satuan B
+        for tab in ("kesiapan", "komponen"):
+            respon = self.client.get(self.url, {"tab": tab})
+            self.assertEqual(respon.context["f"]["satuan"], self.satuan_b, tab)
+            self.assertContains(respon, f'name="satuan" :value="nilai" value="{self.satuan_b.uuid}"')
+        kesiapan = self.client.get(self.url)
+        self.assertEqual([s["nama"] for s in kesiapan.context["data"]["satuan"]], ["Satuan B"])
+
+    def test_emptied_and_applied_shows_every_unit(self):
+        self._beri_satuan(self.satuan_b)
+        respon = self.client.get(self.url, {"satuan": ""})
+        self.assertIsNone(respon.context["f"]["satuan"])
+
+    def test_another_unit_can_be_picked(self):
+        self._beri_satuan(self.satuan_b)
+        respon = self.client.get(self.url, {"satuan": str(self.satuan_a.uuid)})
+        self.assertEqual(respon.context["f"]["satuan"], self.satuan_a)
+
+    def test_no_unit_on_the_account_starts_on_every_unit(self):
+        respon = self.client.get(self.url)
+        self.assertIsNone(respon.context["f"]["satuan"])
+
+    def test_own_unit_offered_even_before_anyone_of_it_reported(self):
+        baru = Satuan.objects.create(nama="Satuan C")
+        self._beri_satuan(baru)
+        respon = self.client.get(self.url)
+        self.assertIn({"v": str(baru.uuid), "l": "Satuan C"}, respon.context["satuan_opsi"])
+        self.assertEqual(respon.context["f"]["satuan"], baru)

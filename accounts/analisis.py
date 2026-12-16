@@ -257,11 +257,22 @@ def analisis_view(request):
     from . import dashboard, laporan
 
     f = laporan._filter(request)
+    # Opened without a Satuan choice, the page starts on the unit the user's
+    # account belongs to (AkunPublik.satuan, picked in Tambah User / Edit).
+    # Emptied and applied (?satuan=), it shows every unit.
+    satuan_saya = getattr(getattr(request.user, "publik", None), "satuan", None)
+    if "satuan" not in request.GET and satuan_saya is not None:
+        f["satuan"] = satuan_saya
+    pilihan = laporan._pilihan_satuan()
+    # The options are the units someone's biodata names; the user's own is
+    # added so that it shows in the field even before anyone of it reported.
+    if satuan_saya is not None and satuan_saya not in pilihan:
+        pilihan = sorted([*pilihan, satuan_saya], key=lambda s: s.nama)
     tab = "komponen" if request.GET.get("tab") == "komponen" else "kesiapan"
     users = dashboard.cakupan(request.user)
     konteks = {
         "tab": tab, "tab_pilihan": TAB, "f": f, "golongan_pilihan": Vehicle.GroupKendaraan.choices,
-        "satuan_opsi": laporan.opsi_satuan(laporan._pilihan_satuan()),
+        "satuan_opsi": laporan.opsi_satuan(pilihan),
     }
     if tab == "kesiapan":
         data = tren(users, golongan_kode=f["golongan"], satuan=f["satuan"])
