@@ -1316,3 +1316,21 @@ class Pemeliharaan(models.Model):
 
     def __str__(self):
         return "Aktif" if self.aktif else "Tidak aktif"
+
+
+class KehadiranPengguna(models.Model):
+    """When a signed-in user last opened a page (accounts.kehadiran), for the
+    Server page's count of who is online. One row per user, written at most
+    once a minute per app process and removed at logout."""
+
+    user = models.OneToOneField(
+        "auth.User", on_delete=models.CASCADE, primary_key=True, related_name="kehadiran"
+    )
+    terakhir = models.DateTimeField(db_index=True)
+
+    class Meta:
+        verbose_name = "Kehadiran Pengguna"
+        verbose_name_plural = "Kehadiran Pengguna"
+
+    def __str__(self):
+        return f"{self.user_id} {self.terakhir:%Y-%m-%d %H:%M}"

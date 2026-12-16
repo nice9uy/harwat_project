@@ -6,6 +6,7 @@ from treebeard.forms import movenodeform_factory
 from .models import (
     AktivitasMencurigakan,
     LogError,
+    KehadiranPengguna,
     BackupOtomatis,
     RiwayatBackupOtomatis,
     IpBlokir,
@@ -405,6 +406,13 @@ class LogErrorAdmin(admin.ModelAdmin):
     list_display = ["waktu", "jenis", "pesan", "metode", "path", "ip", "user"]
     search_fields = ["jenis", "pesan", "path"]
     date_hierarchy = "waktu"
+    raw_id_fields = ["user"]
+
+
+@admin.register(KehadiranPengguna)
+class KehadiranPenggunaAdmin(admin.ModelAdmin):
+    list_display = ["user", "terakhir"]
+    search_fields = ["user__username"]
     raw_id_fields = ["user"]
 
 

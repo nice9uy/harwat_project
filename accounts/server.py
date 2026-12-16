@@ -15,6 +15,8 @@ from django.http import Http404
 from django.shortcuts import render
 from django.utils import timezone
 
+from . import kehadiran
+
 # Seconds between refreshes of the page's content.
 JEDA_DETIK = 1
 
@@ -229,6 +231,7 @@ def _konteks():
         "ram": ram(),
         "storage": storage(),
         "hidup": hidup(),
+        "online": kehadiran.ringkasan(),
         "waktu": timezone.localtime(),
         "jeda": JEDA_DETIK,
     }

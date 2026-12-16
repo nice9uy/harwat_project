@@ -98,6 +98,8 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'accounts.middleware.VpnAutoLoginMiddleware',
+    # Notes each signed-in request: the Server page's count of users online.
+    'accounts.kehadiran.KehadiranMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     # Maintenance mode: everyone but a superuser gets the maintenance page.
     'accounts.keamanan.PemeliharaanMiddleware',

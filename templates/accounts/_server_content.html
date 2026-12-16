@@ -13,7 +13,7 @@
         {% if hidup %}<span title="Menyala sejak {{ hidup.sejak|date:'d M Y H:i' }}">· Server menyala {{ hidup.tahun }} tahun {{ hidup.bulan }} bulan {{ hidup.hari }} hari {{ hidup.jam }} jam</span>{% endif %}
     </p>
 
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+    <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
         <div class="bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 p-4">
             <p class="text-sm text-slate-500 dark:text-slate-400">CPU</p>
             {% if cpu %}
@@ -51,6 +51,14 @@
             {% empty %}
             <p class="mt-1 text-sm text-slate-400 dark:text-slate-500">Tidak tersedia.</p>
             {% endfor %}
+        </div>
+        <div class="bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 p-4">
+            <p class="text-sm text-slate-500 dark:text-slate-400">Pengguna Online</p>
+            <p class="text-2xl font-semibold tabular-nums text-navy dark:text-slate-100 mt-1">{{ online.online }} <span class="text-sm font-normal text-slate-500 dark:text-slate-400">pengguna</span></p>
+            <div class="mt-2 h-2 overflow-hidden rounded-full bg-slate-200 dark:bg-slate-700">
+                <div class="h-full rounded-full bg-sky-600" style="width: {{ online.persen|unlocalize }}%"></div>
+            </div>
+            <p class="mt-2 text-xs text-slate-500 dark:text-slate-400 tabular-nums">dari {{ online.total }} akun aktif · membuka halaman dalam {{ online.menit }} menit terakhir</p>
         </div>
     </div>
 

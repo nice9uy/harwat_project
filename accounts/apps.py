@@ -6,6 +6,8 @@ class AccountsConfig(AppConfig):
     name = "accounts"
 
     def ready(self):
+        # Login and logout mark a user online/offline (receivers in kehadiran).
+        from . import kehadiran  # noqa: F401
         from django.contrib.auth.models import User
         from django.db.models.signals import post_save
 
