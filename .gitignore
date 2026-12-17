@@ -32,6 +32,7 @@ bin/
 .env.dev
 .env.prod
 podman/garage.prod.toml
+podman/nginx-https.conf
 
 # Backups made from the Backup menu (settings.BACKUP_DIR)
 /backup/

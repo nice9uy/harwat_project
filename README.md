@@ -279,6 +279,27 @@ echo 'net.ipv4.ip_unprivileged_port_start=80' | sudo tee /etc/sysctl.d/99-harwat
 
 Lalu jalankan `./prod.sh` (atau `./redeploy.sh`). `prod.sh` berhenti dengan pesan ini bila izinnya belum ada.
 
+### Diakses dari internet (IP publik)
+
+IP publik biasanya dipegang firewall/router kantor, bukan server. Di firewall itu, admin
+jaringan meneruskan (port forwarding / "Virtual IP") IP publik ke IP server, **hanya** port
+`443/tcp`, `80/tcp`, dan `51820/udp` (VPN). Port 22 (SSH) jangan diteruskan.
+
+Lalu di `.env.prod` server (ganti `203.0.113.7` dengan IP publiknya):
+
+```
+DJANGO_ALLOWED_HOSTS=...,203.0.113.7   # tambahkan di akhir; tanpa ini: Bad Request (400)
+TLS_NAMA=203.0.113.7                   # sertifikat HTTPS juga untuk IP publik
+VPN_SERVER_ENDPOINT=203.0.113.7:51820  # config VPN anggota memakai IP publik
+DJANGO_HTTPS_SAJA=True                 # wajib bila terbuka ke internet
+```
+
+dan jalankan `./prod.sh`. Dengan `DJANGO_HTTPS_SAJA=True` cookie sesi hanya lewat HTTPS dan
+nginx mengalihkan setiap request HTTP ke HTTPS, kecuali `/rootCA.pem` (perangkat perlu
+mengunduhnya dulu). Sertifikat mkcert tetap memberi peringatan di perangkat yang belum
+mengimpor `rootCA.pem`; untuk akses publik yang rapi pakai nama domain dengan sertifikat
+publik (mis. Let's Encrypt). Mematikannya: `DJANGO_HTTPS_SAJA=False` lalu `./prod.sh`.
+
 ## Data produksi
 
 - **Database** — PostgreSQL 17. `postgres` adalah primary; aplikasi membaca dan menulis lewat

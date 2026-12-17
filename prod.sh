@@ -170,6 +170,17 @@ done
 umask 077
 envsubst '${GARAGE_RPC_SECRET}' < podman/garage.toml.template > podman/garage.prod.toml
 
+# HTTPS only (DJANGO_HTTPS_SAJA=True in .env.prod): besides the secure cookies
+# Django then sets, nginx sends plain HTTP on to HTTPS (podman/nginx.conf
+# includes this file). Written on every run, so changing the setting and
+# running prod.sh again is all it takes.
+if [ "${DJANGO_HTTPS_SAJA:-False}" = "True" ]; then
+    echo 'set $https_saja 1;' > podman/nginx-https.conf
+    echo "HTTPS saja: HTTP dialihkan ke HTTPS."
+else
+    echo 'set $https_saja 0;' > podman/nginx-https.conf
+fi
+
 # The HTTPS certificate nginx serves on port 8443 (mkcert; made again only
 # when this machine's names or addresses changed or it nears its end). Members
 # on the VPN open the app at the server's VPN address (the first of
