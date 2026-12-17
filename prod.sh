@@ -301,6 +301,26 @@ alamat_port() {  # "http" 80 -> "", "https" 8443 -> ":8443"
     if { [ "$1" = http ] && [ "$2" = 80 ]; } || { [ "$1" = https ] && [ "$2" = 443 ]; }; then echo ""; else echo ":$2"; fi
 }
 HTTP_PORT_TEKS="$(alamat_port http "$PORT_HTTP")"
+
+# The edge (compose service "tepi", podman/compose.prod.yml) opens those ports
+# on the host's network, so it sees each visitor's real address, and passes
+# every connection on to nginx's PROXY protocol listeners (127.0.0.1:18080 and
+# :18443) with that address. IPv6 too when the host has it.
+{
+    echo "# Written by prod.sh on every run: the edge's ports come from .env.prod."
+    echo "worker_processes auto;"
+    echo "events { worker_connections 4096; }"
+    echo "stream {"
+    for PASANGAN in "${PORT_HTTP}:18080" "${PORT_HTTPS}:18443"; do
+        echo "    server {"
+        echo "        listen ${PASANGAN%%:*};"
+        [ -f /proc/net/if_inet6 ] && echo "        listen [::]:${PASANGAN%%:*};"
+        echo "        proxy_pass 127.0.0.1:${PASANGAN##*:};"
+        echo "        proxy_protocol on;"
+        echo "    }"
+    done
+    echo "}"
+} > podman/nginx-tepi.conf
 HTTPS_PORT_TEKS="$(alamat_port https "$PORT_HTTPS")"
 
 # A stack that is still running is stopped first, then started again — same

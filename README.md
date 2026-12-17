@@ -323,6 +323,11 @@ publik (mis. Let's Encrypt). Mematikannya: `DJANGO_HTTPS_SAJA=False` lalu `./pro
   database kosong) dan `manage.py impor_media` (foto → Garage). Aman diulang.
 - **nginx** membagi beban ke tiga replika aplikasi (`app1`, `app2`, `app3`) dan menyajikan
   `/static/` langsung dari volume bersama.
+- **tepi** membuka port publik (`PORT_HTTP`/`PORT_HTTPS`) di jaringan host dan meneruskan
+  setiap koneksi ke nginx beserta IP asli pengunjung (PROXY protocol). Tanpa ini Podman tanpa
+  root membuat semua pengunjung tampak dari satu alamat, sehingga batas login per IP dan
+  Hacking Activity tidak bisa membedakan pengunjung. Cek: kolom pertama `podman logs
+  podman_nginx_1` harus berisi IP pengunjung, bukan `10.89.0.x`.
 
 ## VPN (WireGuard)
 

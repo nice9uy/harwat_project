@@ -102,11 +102,10 @@ services:
       # The HTTPS certificate and its authority (scripts/siapkan-tls.sh).
       - ../podman/tls:/etc/nginx/tls:ro
     ports:
-      # The host ports: 8000 and 8443 unless .env.prod sets PORT_HTTP and
-      # PORT_HTTPS (80 and 443 for addresses without a port; prod.sh checks
-      # the host lets this user open them).
-      - "${PORT_HTTP:-8000}:8000"
-      - "${PORT_HTTPS:-8443}:8443"
+      # For the edge (tepi) only: its PROXY protocol listeners, on the
+      # host's loopback. The public ports are the edge's.
+      - "127.0.0.1:18080:8080"
+      - "127.0.0.1:18443:8444"
     # static-sync copies the files and exits at once. podman-compose reads a
     # bare dependency as "wait until it is running", which a container that
     # has already finished never is: `up` hung there and nginx stayed in
@@ -120,6 +119,22 @@ services:
         condition: service_started
       static-sync:
         condition: service_completed_successfully
+    restart: unless-stopped
+
+  # The edge: opens the public ports (PORT_HTTP / PORT_HTTPS, 8000 and 8443
+  # unless .env.prod says otherwise; prod.sh checks the host lets this user
+  # open them) on the host's own network, so it sees each visitor's real
+  # address, and hands every connection on unopened (TLS included) to nginx
+  # with that address in a PROXY protocol header (podman/nginx-tepi.conf,
+  # written by prod.sh; see $ip_klien in podman/nginx.conf).
+  tepi:
+    image: docker.io/library/nginx:1.30-alpine
+    network_mode: host
+    volumes:
+      - ../podman/nginx-tepi.conf:/etc/nginx/nginx.conf:ro
+    depends_on:
+      nginx:
+        condition: service_started
     restart: unless-stopped
 
   # Backup Otomatis (accounts/backup_otomatis.py): checks once a minute and
