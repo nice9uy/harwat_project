@@ -7,6 +7,7 @@ all at once can't slip past the limit. A successful login clears the
 username's count.
 """
 import datetime
+import os
 
 from django.db import transaction
 from django.utils import timezone
@@ -14,7 +15,10 @@ from django.utils import timezone
 from .models import GagalLogin
 
 BATAS_USERNAME = 7
-BATAS_IP = 30
+# BATAS_LOGIN_IP in the environment (.env.prod) raises it where many users
+# reach the server from one address: a router that rewrites the source
+# address of traffic between subnets makes all of them one client here.
+BATAS_IP = int(os.environ.get("BATAS_LOGIN_IP", "") or 30)
 JENDELA = datetime.timedelta(minutes=15)
 KUNCI = datetime.timedelta(minutes=15)
 

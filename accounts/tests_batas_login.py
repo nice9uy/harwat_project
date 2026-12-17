@@ -78,3 +78,29 @@ class PasswordSpasiTests(TestCase):
         form = DaftarKetuaForm({"daftar-username": "baru", "daftar-password1": "   "}, prefix="daftar")
         self.assertFalse(form.is_valid())
         self.assertIn("password1", form.errors)
+
+
+class BatasIpDariLingkunganTests(TestCase):
+    """BATAS_LOGIN_IP in the environment sets the per-address limit."""
+
+    def _muat_ulang(self, **env):
+        import importlib
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, env, clear=False):
+            if "BATAS_LOGIN_IP" not in env:
+                os.environ.pop("BATAS_LOGIN_IP", None)
+            return importlib.reload(batas_login).BATAS_IP
+
+    def tearDown(self):
+        self._muat_ulang()  # back to the default for the other tests
+
+    def test_default_is_30(self):
+        self.assertEqual(self._muat_ulang(), 30)
+
+    def test_raised_from_the_environment(self):
+        self.assertEqual(self._muat_ulang(BATAS_LOGIN_IP="200"), 200)
+
+    def test_empty_value_keeps_the_default(self):
+        self.assertEqual(self._muat_ulang(BATAS_LOGIN_IP=""), 30)

@@ -65,6 +65,9 @@ PASANG_SIMULASI=1 bash -c 'source scripts/pasang-komponen.sh; pasang_komponen po
     IP-nya ditambahkan sendiri setiap `./prod.sh` dijalankan, jadi bila IP server berganti
     (DHCP), cukup jalankan `./prod.sh` lagi; tanpa itu alamat baru dijawab `Bad Request (400)`.
   - `VPN_SERVER_ENDPOINT=<ip-publik>:51820` — tanpa ini config VPN anggota tidak bisa dipakai.
+  - `BATAS_LOGIN_IP` (bawaan 30) — gagal login per alamat dalam 15 menit sebelum alamat itu
+    dikunci 15 menit. Naikkan (mis. `200`) bila router mengganti alamat asal antar-subnet (SNAT),
+    karena semua pengguna di belakangnya lalu tampak sebagai satu alamat.
 - Setelah kontainer hidup, skrip menjalankan migrasi, menulis config server WireGuard, mengisi
   daftar satuan (Kodam, Korem, Kodim, Koramil), dan menghitung ulang status kendaraan.
 - Di akhir, skrip mencetak kontainer yang berjalan dan status replikasi database
