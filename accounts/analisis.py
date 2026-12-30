@@ -55,7 +55,8 @@ def _persen(n, total):
 
 def catat_bulan_ini():
     """Every vehicle's status now as this month's row (made or updated)."""
-    bulan, sekarang = _bulan_ini(), timezone.now()
+    sekarang = timezone.now()  # read once: a record running over midnight stays in its own month
+    bulan = timezone.localdate(sekarang).replace(day=1)
     StatusBulanan.objects.bulk_create(
         [StatusBulanan(vehicle_id=pk, bulan=bulan, status=status, dicatat_pada=sekarang)
          for pk, status in Vehicle.objects.values_list("pk", "status")],
@@ -64,20 +65,23 @@ def catat_bulan_ini():
 
 
 def lengkapi(bulan=BULAN_TREN):
-    """Each of the last ``bulan`` months before this one that has no rows yet:
+    """Close each of the last ``bulan`` months before this one, one time:
     worked out from the inspection history (golongan.status_kendaraan as it
-    was at the month's end), for the vehicles there were by then."""
+    was at the month's end), for the vehicles there were by then. Rows made
+    during the month are only its last hourly record, which misses what came
+    after it, so they are replaced. A row recorded after the month's end
+    means it is closed (all its rows are written in one transaction)."""
     ini, sekarang = _bulan_ini(), timezone.now()
     for i in range(bulan - 1, 0, -1):
         b = geser_bulan(ini, -i)
-        if StatusBulanan.objects.filter(bulan=b).exists():
-            continue
         akhir = _akhir(b)
+        if StatusBulanan.objects.filter(bulan=b, dicatat_pada__gt=akhir).exists():
+            continue
         ada = Vehicle.objects.filter(Q(dibuat_pada__lte=akhir) | Q(dibuat_pada__isnull=True))
         StatusBulanan.objects.bulk_create(
             [StatusBulanan(vehicle=v, bulan=b, status=golongan.status_kendaraan(v, sebelum=akhir), dicatat_pada=sekarang)
              for v in ada.iterator()],
-            batch_size=1000, ignore_conflicts=True,
+            batch_size=1000, update_conflicts=True, unique_fields=["vehicle", "bulan"], update_fields=["status", "dicatat_pada"],
         )
 
 
@@ -88,9 +92,9 @@ JEDA_GAGAL = datetime.timedelta(minutes=30)
 
 
 def catat_berkala(sekarang=None):
-    """Called every minute by the penjadwal container: fill the months still
-    missing once a day (heavy the first time), and record this month once an
-    hour, so that a month ends on its vehicles' status of its last hour.
+    """Called every minute by the penjadwal container: close the months
+    that are over once a day (heavy the first time), and record this month
+    once an hour.
     After a failure, waits JEDA_GAGAL before trying again."""
     global _lengkap_hari, _jam_dicatat, _coba_lagi
     sekarang = timezone.localtime(sekarang or timezone.now())
@@ -245,7 +249,7 @@ def _grafik(data):
             ("Rusak Berat", "seri-3", [m["berat"] for m in data["bulan"]]),
         ]),
         "persen": _kolom(
-            label, [("% Siap", "seri-1", [m["persen"] or 0 for m in data["bulan"]])],
+            label, [("% Siap", "seri-1", [m["persen"] for m in data["bulan"]])],
             format_nilai=lambda v: f"{_bilangan(v)}%", minimum=100,
         ),
     }

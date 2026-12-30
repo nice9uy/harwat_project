@@ -20,6 +20,7 @@ columns, month labels, native hover titles, a legend for 2+ series and a table v
             <title>{{ b.judul }}</title>
             <rect x="{{ b.hit.x }}" y="{{ g.atas }}" width="{{ b.hit.w }}" height="{{ g.tinggi_plot }}" class="viz-hit"></rect>
             {% if b.path %}<path d="{{ b.path }}" class="{{ b.kelas }}"></path>{% endif %}
+            {% if b.kosong %}<text x="{{ b.tengah }}" y="{{ g.dasar|add:-6 }}" class="viz-sumbu viz-kosong" text-anchor="middle">—</text>{% endif %}
         </g>
         {% endfor %}
         {% for l in g.label %}

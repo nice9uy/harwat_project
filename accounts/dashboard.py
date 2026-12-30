@@ -646,9 +646,13 @@ def _batang(x, y, w, h, r=4):
 
 
 def _kolom(label_bulan, seri, format_nilai=str, minimum=4):
-    """Grouped column chart geometry: seri = [(nama, kelas_css, [nilai per bulan]), ...]."""
+    """Grouped column chart geometry: seri = [(nama, kelas_css, [nilai per bulan]), ...].
+    A nilai of None is a month without data: no column, shown as a dash."""
+    def teks(nilai):
+        return "—" if nilai is None else format_nilai(nilai)
+
     lebar_plot, tinggi_plot = LEBAR - KIRI - KANAN, TINGGI - ATAS - BAWAH
-    atas = _atas_rapi(max((v for _, _, vals in seri for v in vals), default=0), minimum)
+    atas = _atas_rapi(max((v for _, _, vals in seri for v in vals if v is not None), default=0), minimum)
     pita = lebar_plot / len(label_bulan)
     tebal = min(24, (pita - 16) / len(seri))
     celah = 2
@@ -659,13 +663,15 @@ def _kolom(label_bulan, seri, format_nilai=str, minimum=4):
         label.append({"x": round(tengah, 1), "teks": nama_bulan})
         for j, (nama, kelas, vals) in enumerate(seri):
             nilai = vals[i]
-            h = tinggi_plot * nilai / atas
+            h = tinggi_plot * (nilai or 0) / atas
             x = tengah - total / 2 + j * (tebal + celah)
             y = ATAS + tinggi_plot - h
             batang.append({
                 "path": _batang(x, y, tebal, h) if h > 0 else "",
                 "kelas": kelas,
-                "judul": f"{nama} · {nama_bulan}: {format_nilai(nilai)}",
+                "judul": f"{nama} · {nama_bulan}: {teks(nilai)}",
+                "kosong": nilai is None,
+                "tengah": round(x + tebal / 2, 1),
                 # Hit area covers the whole band column so small values are hoverable.
                 "hit": {"x": round(x, 1), "w": round(tebal, 1)},
             })
@@ -678,7 +684,7 @@ def _kolom(label_bulan, seri, format_nilai=str, minimum=4):
         "kiri": KIRI, "kanan": LEBAR - KANAN, "dasar": ATAS + tinggi_plot, "atas": ATAS, "tinggi_plot": tinggi_plot,
         "seri": [{"nama": n, "kelas": k} for n, k, _ in seri],
         "tabel": [
-            {"bulan": b, "nilai": [format_nilai(vals[i]) for _, _, vals in seri]} for i, b in enumerate(label_bulan)
+            {"bulan": b, "nilai": [teks(vals[i]) for _, _, vals in seri]} for i, b in enumerate(label_bulan)
         ],
     }
 

@@ -1,5 +1,6 @@
 """Analisis Armada: readiness trend per month, and the parts most often found damaged."""
 import datetime
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 from django.contrib.auth.models import Group, User
@@ -94,6 +95,108 @@ class CatatStatusTests(_Data):
         StatusBulanan.objects.filter(vehicle=v, bulan=dua_bulan_lalu).update(status=SIAP)
         analisis.lengkapi(bulan=3)
         self.assertEqual(StatusBulanan.objects.get(vehicle=v, bulan=dua_bulan_lalu).status, SIAP)
+
+
+class TutupBulanTests(_Data):
+    """Once a month is over its rows are worked out again from the history,
+    one time: the last hourly record may be older than the month's end."""
+
+    def setUp(self):
+        super().setUp()
+        self.ini = timezone.localdate().replace(day=1)
+        self.lalu = analisis.geser_bulan(self.ini, -1)
+        for nama in ("_jam_dicatat", "_lengkap_hari", "_coba_lagi"):
+            setattr(analisis, nama, None)
+            self.addCleanup(setattr, analisis, nama, None)
+
+    def _hari(self, hari):
+        return _waktu(self.lalu.year, self.lalu.month, hari)
+
+    def _catat(self, waktu):
+        with mock.patch("django.utils.timezone.now", return_value=waktu):
+            analisis.catat_bulan_ini()
+
+    def _status(self, vehicle):
+        return StatusBulanan.objects.get(vehicle=vehicle, bulan=self.lalu).status
+
+    def test_changes_after_the_last_record_are_taken_in(self):
+        v = self._kendaraan("B 1 AA", dibuat=self._hari(1))
+        self._catat(self._hari(20))  # the penjadwal stopped after this
+        self._periksa(v, self._hari(25), "tidak_layak_pakai", Ban="RB")
+        baru = self._kendaraan("B 2 AA", dibuat=self._hari(26))
+        analisis.lengkapi(bulan=2)
+        self.assertEqual(self._status(v), BERAT)
+        self.assertEqual(self._status(baru), SIAP)
+        self.assertEqual(StatusBulanan.objects.count(), 2)
+
+    def test_a_wrong_status_recorded_during_the_month_is_corrected(self):
+        v = self._kendaraan("B 1 AA", dibuat=self._hari(1))
+        self._periksa(v, self._hari(5), "tidak_layak_pakai", Ban="RB")
+        Vehicle.objects.filter(pk=v.pk).update(status=SIAP)
+        self._catat(self._hari(28))
+        self.assertEqual(self._status(v), SIAP)
+        analisis.lengkapi(bulan=2)
+        self.assertEqual(self._status(v), BERAT)
+
+    def test_an_inspection_in_the_last_hour_counts(self):
+        v = self._kendaraan("B 1 AA", dibuat=self._hari(1))
+        tengah_malam = timezone.make_aware(datetime.datetime.combine(self.ini, datetime.time.min))
+
+        def jalan(menit):
+            waktu = tengah_malam + datetime.timedelta(minutes=menit)
+            with mock.patch("django.utils.timezone.now", return_value=waktu):
+                analisis.catat_berkala()
+
+        jalan(-60)
+        self._periksa(v, tengah_malam - datetime.timedelta(minutes=30), "tidak_layak_pakai", Ban="RB")
+        jalan(-1)
+        self.assertEqual(self._status(v), SIAP)  # the hour was recorded already
+        jalan(1)
+        self.assertEqual(self._status(v), BERAT)
+
+    def test_a_closed_month_is_left_alone(self):
+        v = self._kendaraan("B 1 AA", dibuat=self._hari(1))
+        self._catat(self._hari(20))
+        analisis.lengkapi(bulan=2)
+        # An inspection dated back into the month no longer changes it.
+        self._periksa(v, self._hari(25), "tidak_layak_pakai", Ban="RB")
+        with self.assertNumQueries(1):
+            analisis.lengkapi(bulan=2)
+        self.assertEqual(self._status(v), SIAP)
+
+    def test_a_record_running_over_midnight_does_not_close_the_month(self):
+        """The month and the time of a record come from one reading of the clock."""
+        self._kendaraan("B 1 AA", dibuat=self._hari(1))
+        tengah_malam = timezone.make_aware(datetime.datetime.combine(self.ini, datetime.time.min))
+        sedetik = datetime.timedelta(seconds=1)
+        with mock.patch("django.utils.timezone.now", side_effect=[tengah_malam - sedetik] + [tengah_malam + sedetik] * 5):
+            analisis.catat_bulan_ini()
+        baris = StatusBulanan.objects.get()
+        self.assertEqual(baris.bulan, timezone.localtime(baris.dicatat_pada).date().replace(day=1))
+
+
+class BulanTanpaDataTests(_Data):
+    def test_a_month_without_data_is_not_drawn_as_zero_percent(self):
+        lalu = analisis.geser_bulan(timezone.localdate().replace(day=1), -1)
+        v = self._kendaraan("B 1 AA")
+        StatusBulanan.objects.create(vehicle=v, bulan=lalu, status=BERAT)  # really 0% ready
+        g = analisis._grafik(analisis.tren(None, bulan=3))["persen"]
+        self.assertEqual([baris["nilai"] for baris in g["tabel"]], [["—"], ["0%"], ["100%"]])
+        self.assertTrue(g["batang"][0]["judul"].endswith(": —"))
+        self.assertEqual([b["kosong"] for b in g["batang"]], [True, False, False])
+
+    def test_the_page_shows_it_and_explains_the_past_months(self):
+        User.objects.create_superuser(username="root", password="rahasia-123")
+        self._kendaraan("B 1 AA")
+        self.client.login(username="root", password="rahasia-123")
+        halaman = self.client.get(reverse("accounts:analisis"))
+        self.assertContains(halaman, 'class="viz-sumbu viz-kosong"', count=11)
+        self.assertContains(halaman, "Satuan dan group kendaraan yang sekarang")
+        self.assertContains(halaman, "kendaraan yang sudah dihapus tidak ikut dihitung")
+
+    def test_a_filter_without_vehicles_still_draws(self):
+        g = analisis._grafik(analisis.tren(None, bulan=2))["persen"]
+        self.assertEqual([baris["nilai"] for baris in g["tabel"]], [["—"], ["—"]])
 
 
 class TrenTests(_Data):
