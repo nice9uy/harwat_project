@@ -19,8 +19,12 @@
     htmx "settles" an element that keeps its id across a boosted page swap by
     re-applying the new page's class/style after Alpine has already set them,
     wiping Alpine's x-show display:none (e.g. an empty autocomplete list).
+
+    Back loads the page afresh (historyCacheSize, refreshOnHistoryMiss): htmx's
+    own copy of a page has the HTML but not what Alpine knew (a form without
+    its vehicle), and would stay in the tab after logging out.
     {% endcomment %}
-    <meta name="htmx-config" content='{"attributesToSettle": []}'>
+    <meta name="htmx-config" content='{"attributesToSettle": [], "historyCacheSize": 0, "refreshOnHistoryMiss": true}'>
     <link rel="stylesheet" href="{% static 'dist/output.css' %}?v={{ css_version }}">
     <script src="{% static 'vendor/htmx.min.js' %}" defer></script>
     <script src="{% static 'vendor/htmx-ext-sse.min.js' %}" defer></script>
@@ -123,7 +127,7 @@ body, which a boosted page change keeps: the stream stays open across pages.
                 {% endif %}
                 {% if 'pemeriksaan' in menu_boleh %}
                 <a href="{% url 'accounts:pemeriksaan' %}"
-                   {% if profil_belum_isi %}@click="$event.preventDefault(); profilPopup = true"{% endif %}
+                   {% if profil_belum_isi %}hx-boost="false" @click="$event.preventDefault(); profilPopup = true"{% endif %}
                    class="flex items-center gap-2 rounded-md px-3 py-2 {% if profil_belum_isi %}text-slate-500 opacity-50 cursor-not-allowed{% elif request.resolver_match.view_name == 'accounts:pemeriksaan' %}bg-white/10 text-gold font-medium{% else %}text-slate-200 hover:bg-white/5{% endif %}">
                     {% include "_menu_icon.html" with kunci="pemeriksaan" %}
                     Form Pemeriksaan
@@ -131,7 +135,7 @@ body, which a boosted page change keeps: the stream stays open across pages.
                 {% endif %}
                 {% if 'form_tambah' in menu_boleh %}
                 <a href="{% url 'accounts:form_tambah' %}"
-                   {% if profil_belum_isi %}@click="$event.preventDefault(); profilPopup = true"{% endif %}
+                   {% if profil_belum_isi %}hx-boost="false" @click="$event.preventDefault(); profilPopup = true"{% endif %}
                    class="flex items-center gap-2 rounded-md px-3 py-2 {% if profil_belum_isi %}text-slate-500 opacity-50 cursor-not-allowed{% elif request.resolver_match.view_name == 'accounts:form_tambah' %}bg-white/10 text-gold font-medium{% else %}text-slate-200 hover:bg-white/5{% endif %}">
                     {% include "_menu_icon.html" with kunci="form_tambah" %}
                     Form Tambah
@@ -139,7 +143,7 @@ body, which a boosted page change keeps: the stream stays open across pages.
                 {% endif %}
                 {% if 'perbaikan' in menu_boleh %}
                 <a href="{% url 'accounts:perbaikan' %}"
-                   {% if profil_belum_isi %}@click="$event.preventDefault(); profilPopup = true"{% endif %}
+                   {% if profil_belum_isi %}hx-boost="false" @click="$event.preventDefault(); profilPopup = true"{% endif %}
                    class="flex items-center gap-2 rounded-md px-3 py-2 {% if profil_belum_isi %}text-slate-500 opacity-50 cursor-not-allowed{% elif request.resolver_match.view_name == 'accounts:perbaikan' %}bg-white/10 text-gold font-medium{% else %}text-slate-200 hover:bg-white/5{% endif %}">
                     {% include "_menu_icon.html" with kunci="perbaikan" %}
                     Form Perbaikan
@@ -147,7 +151,7 @@ body, which a boosted page change keeps: the stream stays open across pages.
                 {% endif %}
                 {% if 'rusak' in menu_boleh %}
                 <a href="{% url 'accounts:rusak' %}"
-                   {% if profil_belum_isi %}@click="$event.preventDefault(); profilPopup = true"{% endif %}
+                   {% if profil_belum_isi %}hx-boost="false" @click="$event.preventDefault(); profilPopup = true"{% endif %}
                    class="flex items-center gap-2 rounded-md px-3 py-2 {% if profil_belum_isi %}text-slate-500 opacity-50 cursor-not-allowed{% elif request.resolver_match.view_name == 'accounts:rusak' %}bg-white/10 text-gold font-medium{% else %}text-slate-200 hover:bg-white/5{% endif %}">
                     {% include "_menu_icon.html" with kunci="rusak" %}
                     Form Rusak/Tidak Layak Pakai
@@ -155,7 +159,7 @@ body, which a boosted page change keeps: the stream stays open across pages.
                 {% endif %}
                 {% if 'history' in menu_boleh %}
                 <a href="{% url 'accounts:history' %}"
-                   {% if profil_belum_isi %}@click="$event.preventDefault(); profilPopup = true"{% endif %}
+                   {% if profil_belum_isi %}hx-boost="false" @click="$event.preventDefault(); profilPopup = true"{% endif %}
                    class="flex items-center gap-2 rounded-md px-3 py-2 {% if profil_belum_isi %}text-slate-500 opacity-50 cursor-not-allowed{% elif request.resolver_match.view_name == 'accounts:history' %}bg-white/10 text-gold font-medium{% else %}text-slate-200 hover:bg-white/5{% endif %}">
                     {% include "_menu_icon.html" with kunci="history" %}
                     History
@@ -202,7 +206,7 @@ body, which a boosted page change keeps: the stream stays open across pages.
                 {% endif %}
                 {% if 'anggota_tim' in menu_boleh %}
                 <a href="{% url 'accounts:anggota_tim' %}"
-                   {% if profil_belum_isi %}@click="$event.preventDefault(); profilPopup = true"{% endif %}
+                   {% if profil_belum_isi %}hx-boost="false" @click="$event.preventDefault(); profilPopup = true"{% endif %}
                    class="flex items-center gap-2 rounded-md px-3 py-2 {% if profil_belum_isi %}text-slate-500 opacity-50 cursor-not-allowed{% elif request.resolver_match.view_name == 'accounts:anggota_tim' %}bg-white/10 text-gold font-medium{% else %}text-slate-200 hover:bg-white/5{% endif %}">
                     {% include "_menu_icon.html" with kunci="laporan_tim" %}
                     Anggota Tim
@@ -321,7 +325,8 @@ body, which a boosted page change keeps: the stream stays open across pages.
     {% comment %}
     The tapped menu lights up at once (aria-current moves to it), not only
     when the next page arrives; a locked one (data-terkunci) doesn't. htmx
-    prevents every boosted click, so defaultPrevented can't tell them apart.
+    prevents every boosted click, so defaultPrevented can't tell them apart
+    (nor does it stop htmx: a locked menu isn't boosted, hx-boost="false").
     {% endcomment %}
     {# transition:true: a page change cross-fades (input.css); modal loads swap without one. #}
     <nav hx-boost="true" hx-swap="innerHTML transition:true"
@@ -330,7 +335,7 @@ body, which a boosted page change keeps: the stream stays open across pages.
         <div class="mx-auto flex max-w-lg items-stretch justify-around">
             {% for m in menu_bawah %}
             <a href="{{ m.url }}"
-               {% if m.terkunci %}data-terkunci @click="$event.preventDefault(); profilPopup = true"{% endif %}
+               {% if m.terkunci %}data-terkunci hx-boost="false" @click="$event.preventDefault(); profilPopup = true"{% endif %}
                {% if menu_aktif == m.kunci %}aria-current="page"{% endif %}
                class="group flex min-w-0 flex-1 flex-col items-center gap-0.5 px-1 pt-2 pb-1.5 text-[11px] font-medium {% if m.terkunci %}text-slate-400 opacity-50{% else %}text-slate-500 dark:text-slate-400 aria-[current=page]:text-navy dark:aria-[current=page]:text-gold{% endif %}">
                 <span class="flex h-7 w-12 items-center justify-center rounded-full transition-colors duration-150 {% if not m.terkunci %}group-aria-[current=page]:bg-gold/20{% endif %}">{% include "_menu_icon.html" with kunci=m.kunci kelas="h-5 w-5" %}</span>

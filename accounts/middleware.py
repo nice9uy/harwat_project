@@ -1,16 +1,58 @@
 from functools import wraps
 from inspect import iscoroutinefunction
+from urllib.parse import urlencode, urlsplit
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import login
 from django.db.models import Q, prefetch_related_objects
 from django.http import Http404, HttpResponseNotFound
 from django.http import HttpResponse
-from django.shortcuts import redirect
+from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
+from django.utils.http import url_has_allowed_host_and_scheme
 
 from . import roles
 from .models import VpnPeer
+
+
+def _htmx(request):
+    return request.headers.get("HX-Request") == "true"
+
+
+def _halaman_penuh(url):
+    """Sends an htmx request's whole window to ``url``. A plain redirect is
+    followed by the browser itself, and the page it leads to would land where
+    the answer was meant to go: a popup, a table."""
+    response = HttpResponse(status=204)
+    response["HX-Redirect"] = url
+    return response
+
+
+class SesiHabisMiddleware:
+    """The session ended while a page was open: its next htmx request opens the
+    login page in the whole window, and logging in leads back to that page."""
+
+    def __init__(self, get_response):
+        self.get_response = get_response
+
+    def __call__(self, request):
+        response = self.get_response(request)
+        if not _htmx(request) or response.status_code != 302 or request.user.is_authenticated:
+            return response
+        login_url = resolve_url(settings.LOGIN_URL)
+        if urlsplit(response["Location"]).path != login_url:
+            return response
+        if request.method == "GET" and request.headers.get("HX-Boosted") == "true":
+            return _halaman_penuh(response["Location"])  # a menu: on to that page
+        # Part of a page, or a form: back to the page it was on, not to an
+        # address that isn't a page.
+        asal = request.headers.get("HX-Current-URL", "")
+        if not asal or not url_has_allowed_host_and_scheme(asal, {request.get_host()}):
+            return _halaman_penuh(login_url)
+        bagian = urlsplit(asal)
+        kembali = bagian.path + (f"?{bagian.query}" if bagian.query else "")
+        return _halaman_penuh(f"{login_url}?{urlencode({'next': kembali}, safe='/')}")
 
 
 class MenuAccessMiddleware:
@@ -41,6 +83,8 @@ class MenuAccessMiddleware:
         # The dashboard is just the default landing page; no error for it.
         if menus != {"dashboard"}:
             messages.error(request, "Anda tidak memiliki akses ke menu tersebut.")
+        if _htmx(request) and request.headers.get("HX-Boosted") != "true":
+            return _halaman_penuh(reverse(home))
         return redirect(home)
 
 
@@ -95,7 +139,6 @@ class VpnAutoLoginMiddleware:
         self.get_response = get_response
 
     def __call__(self, request):
-        from django.conf import settings
         if not settings.DEBUG and not request.user.is_authenticated:
             remote_ip = request.META.get("REMOTE_ADDR", "")
             if remote_ip:
@@ -140,9 +183,7 @@ class WajibGantiPasswordMiddleware:
         if match is None or match.view_name in _BOLEH_SEBELUM_GANTI:
             return None
         url = reverse("accounts:ganti_password")
-        if request.headers.get("HX-Request") == "true":
-            response = HttpResponse(status=204)
-            response["HX-Redirect"] = url
-            return response
+        if _htmx(request):
+            return _halaman_penuh(url)
         messages.warning(request, "Anda masih memakai password bawaan. Ganti password dulu sebelum melanjutkan.")
         return redirect(url)

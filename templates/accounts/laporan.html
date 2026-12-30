@@ -163,6 +163,18 @@
               this.cekPemeriksaLain();
               this.lainTimer = setInterval(() => this.cekPemeriksaLain(), 30000);
           },
+          // Alpine: this form left the page (a menu swaps the page, it doesn't
+          // reload it), and its timers would go on for as long as the tab is open.
+          destroy() {
+              this.stopDraftTimer();
+              this.draftReady = false;
+          },
+          // The save failed and the form is still here: so is its auto-save.
+          lanjutDraft() {
+              if (!this.kendaraan) return;
+              this.draftReady = true;
+              this.draftDirty = true;
+          },
           stopDraftTimer() {
               if (this.draftTimer) { clearInterval(this.draftTimer); this.draftTimer = null; }
               if (this.lainTimer) { clearInterval(this.lainTimer); this.lainTimer = null; }
@@ -292,6 +304,11 @@
       }"
       {% if nopol_lanjut %}x-init="lookupNopol('{{ nopol_lanjut|escapejs }}')"{% endif %}
       @htmx:before-swap.window="stopScan()"
+      @htmx:before-request.window="if ($event.detail.boosted) saveDraft()"
+      @htmx:before-history-save.window="saveDraft()"
+      @htmx:response-error.self="lanjutDraft()"
+      @htmx:send-error.self="lanjutDraft()"
+      @htmx:timeout.self="lanjutDraft()"
       @input="jadwalkanDraft()"
       @change="jadwalkanDraft()"
       @pagehide.window="saveDraft(true)"

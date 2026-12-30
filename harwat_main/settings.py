@@ -98,6 +98,8 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'accounts.middleware.VpnAutoLoginMiddleware',
+    # The session ended under an open page: the login page, in the whole window.
+    'accounts.middleware.SesiHabisMiddleware',
     # Notes each signed-in request: the Server page's count of users online.
     'accounts.kehadiran.KehadiranMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',

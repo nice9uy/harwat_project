@@ -1,7 +1,7 @@
 {% comment %}
 When the server is busy (static/js/server-sibuk.js): a notice while a request
 waits in the queue, and a dialog when it failed (its title and text tell why:
-a server error, the server down, too slow, too many requests, no connection), whose "Coba lagi" sends the
+a server error, the server down, too slow, too many requests, no connection, a refusal), whose "Coba lagi" sends the
 same request again with everything typed still on the page.
 {% endcomment %}
 <div id="antrean-sibuk" hidden role="status" aria-live="polite"
@@ -25,7 +25,7 @@ same request again with everything typed still on the page.
             <h2 id="server-sibuk-judul" data-sibuk-judul class="text-lg font-semibold text-navy dark:text-slate-100">Server sedang sibuk</h2>
             <p id="server-sibuk-isi" class="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
                 <span data-sibuk-isi>Permintaan Anda belum berhasil diproses, kemungkinan karena banyak pengguna yang mengirim bersamaan.</span>
-                <span class="font-medium text-slate-800 dark:text-slate-100">Data yang sudah Anda isi tetap ada</span>, tidak perlu mengisi ulang.
+                <span data-sibuk-tetap><span class="font-medium text-slate-800 dark:text-slate-100">Data yang sudah Anda isi tetap ada</span>, tidak perlu mengisi ulang.</span>
             </p>
             <p data-sibuk-detail class="mt-3 inline-block rounded-full bg-slate-100 px-3 py-1 text-xs text-slate-500 dark:bg-slate-700/60 dark:text-slate-400"></p>
             <div class="mt-6 flex flex-col gap-2 sm:flex-row-reverse">

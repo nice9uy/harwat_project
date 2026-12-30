@@ -3,7 +3,8 @@
 //   "Server sedang sibuk… dalam antrean" at the top until it is answered;
 // - a request that failed (5xx, 429, timeout, no connection) opens a dialog
 //   that says why (pesanGagal) and whose "Coba lagi" sends the same request
-//   again. htmx leaves the page as it
+//   again. One the server refused (other 4xx) says so too, without "Coba
+//   lagi": the same request would be refused again. htmx leaves the page as it
 //   was on an error, so whatever was typed or picked (photos too) is still
 //   there and nothing has to be filled in again.
 // So that a full-page form (Pemeriksaan, Perbaikan, Ganti Password, the
@@ -30,6 +31,14 @@
       'Terlalu banyak permintaan dalam waktu singkat. Tunggu sebentar lalu coba lagi.'],
     putus: ['Koneksi terputus',
       'Tidak bisa terhubung ke server. Periksa koneksi internet Anda lalu coba lagi.'],
+    ditolak: ['Permintaan ditolak',
+      'Belum ada yang disimpan. Halaman ini mungkin sudah kedaluwarsa (misalnya karena Anda masuk lagi di tab lain), atau Anda tidak lagi memiliki akses. Muat ulang halaman ini, lalu ulangi.'],
+    hilang: ['Data tidak ditemukan',
+      'Data ini mungkin sudah dihapus pengguna lain. Muat ulang halaman untuk melihat yang terbaru.'],
+    besar: ['Kiriman terlalu besar',
+      'Belum ada yang disimpan. Kurangi jumlah atau ukuran foto, lalu simpan lagi.'],
+    salah: ['Permintaan tidak bisa diproses',
+      'Belum ada yang disimpan. Muat ulang halaman ini, lalu ulangi.'],
   };
 
   // kode: the HTTP status, or 'timeout' / 'putus' when no answer came.
@@ -39,9 +48,14 @@
     else if (kode === 'timeout' || kode === 504) jenis = 'lambat';
     else if (kode === 429) jenis = 'sibuk';
     else if (kode === 502 || kode === 503) jenis = 'mati';
+    else if (kode === 403) jenis = 'ditolak';
+    else if (kode === 404) jenis = 'hilang';
+    else if (kode === 413) jenis = 'besar';
+    else if (kode >= 400 && kode < 500) jenis = 'salah';
     const [judul, isi] = PESAN[jenis];
     const keterangan = kode === 'putus' ? 'Tanpa koneksi' : kode === 'timeout' ? 'Waktu tunggu habis' : `Kode ${kode}`;
-    return { judul, isi, keterangan };
+    const bisaUlang = !['ditolak', 'hilang', 'besar', 'salah'].includes(jenis);
+    return { judul, isi, keterangan, bisaUlang };
   }
   window.pesanGagal = pesanGagal;
 
@@ -72,8 +86,10 @@
     m.querySelector('[data-sibuk-judul]').textContent = pesan.judul;
     m.querySelector('[data-sibuk-isi]').textContent = pesan.isi;
     m.querySelector('[data-sibuk-detail]').textContent = pesan.keterangan;
+    m.querySelector('[data-sibuk-ulang]').hidden = !pesan.bisaUlang;
+    m.querySelector('[data-sibuk-tetap]').hidden = !pesan.bisaUlang;
     m.hidden = false;
-    m.querySelector('[data-sibuk-ulang]').focus();
+    m.querySelector(pesan.bisaUlang ? '[data-sibuk-ulang]' : '[data-sibuk-tutup]').focus();
   }
 
   function tutupDialog() {
@@ -103,8 +119,7 @@
     bukaDialog(pesanGagal(kode), caraUlang(e.detail));
   }
   document.addEventListener('htmx:responseError', (e) => {
-    const kode = e.detail.xhr.status;
-    if (kode >= 500 || kode === 429) gagal(e, kode);
+    gagal(e, e.detail.xhr.status);
   });
   document.addEventListener('htmx:sendError', (e) => gagal(e, 'putus'));
   document.addEventListener('htmx:timeout', (e) => gagal(e, 'timeout'));

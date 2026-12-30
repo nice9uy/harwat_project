@@ -110,6 +110,19 @@
               this.draftDirty = false;
               this.draftTimer = setInterval(() => this.saveDraft(), 10000);
           },
+          // As on Form Pemeriksaan: the timer stops with the form, and goes on
+          // when the save failed.
+          destroy() {
+              if (this.draftTimer) clearInterval(this.draftTimer);
+              this.draftReady = false;
+          },
+          lanjutDraft() {
+              if (!this.mengirim) return;
+              this.mengirim = false;
+              this.draftReady = true;
+              this.draftDirty = true;
+              this.draftTimer = setInterval(() => this.saveDraft(), 10000);
+          },
           simpan() {
               const hasil = document.getElementById('perbaikan-hasil');
               if (!hasil.querySelector('input[name$=_aktif][value=\'1\']')) {
@@ -132,6 +145,11 @@
           },
       }"
       @htmx:before-swap.window="if ($event.detail.boosted) stopScan()"
+      @htmx:before-request.window="if ($event.detail.boosted) saveDraft()"
+      @htmx:before-history-save.window="saveDraft()"
+      @htmx:response-error.self="lanjutDraft()"
+      @htmx:send-error.self="lanjutDraft()"
+      @htmx:timeout.self="lanjutDraft()"
       @htmx:after-swap.window="if ($event.detail.target.id === 'perbaikan-hasil') $nextTick(() => loadDraft())"
       @input="tandaiDraft()"
       @change="tandaiDraft()"
