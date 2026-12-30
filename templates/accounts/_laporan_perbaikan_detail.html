@@ -41,7 +41,7 @@ repaired it. `dipilih` is the repair whose row was clicked.
                     <td class="px-3 py-2">{{ perbaikan.teknisi.nama }} <span class="text-slate-500 dark:text-slate-400">({{ perbaikan.teknisi.pangkat }})</span></td>
                     <td class="px-3 py-2">{{ perbaikan.keterangan|default:"—"|truncatechars:80 }}</td>
                     <td class="px-3 py-2">
-                        {% url 'accounts:laporan_perbaikan_pdf' vehicle.group_kendaraan perbaikan.uuid as url_pdf %}
+                        {% url 'accounts:laporan_perbaikan_pdf' perbaikan.kode perbaikan.uuid as url_pdf %}
                         {% include "accounts/_tombol_pdf.html" with url=url_pdf judul="Laporan lengkap perbaikan ini (PDF)" %}
                     </td>
                 </tr>

@@ -21,6 +21,8 @@ PANJANG_NAMA = Satuan._meta.get_field("nama").max_length
 
 @login_required
 def satuan_ekspor(request):
+    from .laporan import bersih, teks_saja
+
     wb = Workbook()
     ws = wb.active
     ws.title = "Satuan"
@@ -29,8 +31,7 @@ def satuan_ekspor(request):
         sel.font = Font(bold=True, color="FFFFFF")
         sel.fill = PatternFill("solid", fgColor="0B1F3A")
     for nama, matra, keterangan in Satuan.objects.order_by("matra", "nama").values_list("nama", "matra", "keterangan"):
-        ws.append([nama, MATRA.get(matra, matra), keterangan])
-    from .laporan import teks_saja
+        ws.append([bersih(nama), MATRA.get(matra, matra), bersih(keterangan)])
     teks_saja(ws)
     ws.column_dimensions["A"].width = 48
     ws.column_dimensions["B"].width = 16

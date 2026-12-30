@@ -1,7 +1,7 @@
 """Full PDF reports for the Laporan modals, one record each:
 
 - an inspection: vehicle, inspection data, inspector, every checked part with
-  its latest repair, a summary and a signature block;
+  its condition, a summary and a signature block;
 - a repair: the part, its condition before and after, photos, the technician
   and the part's repair history;
 - a vehicle added to the fleet: its data, photos, QR code and who added it.
@@ -11,6 +11,7 @@ from xml.sax.saxutils import escape
 
 from django.conf import settings
 from django.contrib.auth.decorators import login_required
+from django.db.models import FileField
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -21,7 +22,8 @@ from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.lib.utils import ImageReader
-from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import Image, KeepTogether, Paragraph, SimpleDocTemplate, Spacer, TableStyle
+from reportlab.platypus import Table as _Table
 
 from fleet.models import Vehicle
 from fleet.qr import qr_png_with_logo
@@ -38,7 +40,10 @@ WARNA_KONDISI = {
     "RB": "#B91C1C", "HG": "#B91C1C", "TA": "#475569",
 }
 # Inspection fields shown elsewhere in the report (or not at all).
-BUKAN_DATA = {"id", "pemeriksa", "vehicle", "dibuat_pada"}
+BUKAN_DATA = {"id", "uuid", "pemeriksa", "vehicle", "dibuat_pada"}
+# Bytes of text a letterhead's QR code holds: a QR code's own limit is 1273 at
+# its error level, but past this the squares are too small to scan off paper.
+MAKS_QR = 900
 
 _gaya = getSampleStyleSheet()
 TEKS = ParagraphStyle("teks", parent=_gaya["Normal"], fontName="Helvetica", fontSize=8.5, leading=11)
@@ -51,6 +56,19 @@ SUB = ParagraphStyle("sub", parent=TEKS, fontSize=9, textColor=colors.HexColor("
 TENGAH = ParagraphStyle("tengah", parent=TEKS, alignment=TA_CENTER)
 
 
+class Table(_Table):
+    """A table whose rows may run on to the next page when they are taller
+    than one (a Keterangan has no length limit); without it such a row fails
+    the whole PDF."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **{"splitInRow": 1, **kwargs})
+
+
+# A data table's cells: a row that runs on to the next page names itself where it starts.
+RATA = [("VALIGN", (0, 0), (-1, 0), "MIDDLE"), ("VALIGN", (0, 1), (-1, -1), "TOP")]
+
+
 def _p(nilai, gaya=TEKS):
     return Paragraph(escape(str(nilai if nilai not in (None, "") else "-")), gaya)
 
@@ -61,6 +79,8 @@ def _nilai(obj, field):
     nilai = getattr(obj, field.name)
     if field.is_relation:
         return getattr(nilai, "nama", nilai)
+    if isinstance(field, FileField):
+        return "Ada" if nilai else ""  # its path in storage says nothing to a reader
     return nilai
 
 
@@ -128,7 +148,7 @@ def _tabel_item(hasil, cfg):
     tabel = Table(baris, colWidths=lebar, repeatRows=1)
     gaya = [
         ("BACKGROUND", (0, 0), (-1, 0), NAVY),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        *RATA,
         ("GRID", (0, 0), (-1, -1), 0.25, GARIS),
         ("TOPPADDING", (0, 0), (-1, -1), 3),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
@@ -216,12 +236,18 @@ def _galeri(gambar, per_baris=2, tinggi_maks=65 * mm):
 
 
 def _teks_qr(judul, bagian):
-    """QR content: the report title, then each section's "label: value" lines."""
+    """QR content: the report title, then each section's "label: value" lines,
+    as many as fit (MAKS_QR); the last line says how many were left out."""
     baris = [judul]
     for nama, pasangan in bagian:
         baris.append(f"[{nama}]")
         baris += [f"{label}: {nilai if nilai not in (None, '') else '-'}" for label, nilai in pasangan]
-    return "\n".join(baris)
+    semua = len(baris)
+    teks = "\n".join(baris)
+    while len(teks.encode()) > MAKS_QR and len(baris) > 1:
+        baris.pop()
+        teks = "\n".join([*baris, f"... {semua - len(baris)} baris lagi"])
+    return teks
 
 
 def _data_kendaraan_qr(vehicle, label_golongan):
@@ -319,7 +345,7 @@ def _tabel_riwayat_perbaikan(daftar, dipilih):
     tabel = Table(baris, colWidths=[9 * mm, 28 * mm, 31 * mm, 45 * mm, 67 * mm], repeatRows=1)
     gaya = [
         ("BACKGROUND", (0, 0), (-1, 0), NAVY),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        *RATA,
         ("GRID", (0, 0), (-1, -1), 0.25, GARIS),
     ]
     gaya += [
@@ -461,7 +487,7 @@ def _tabel_data(kepala, lebar_mm, baris_data):
     tabel = Table(baris, colWidths=[w * mm for w in lebar_mm], repeatRows=1)
     gaya = [
         ("BACKGROUND", (0, 0), (-1, 0), NAVY),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        *RATA,
         ("GRID", (0, 0), (-1, -1), 0.25, GARIS),
     ]
     gaya += [("BACKGROUND", (0, i), (-1, i), ZEBRA) for i in range(2, len(baris), 2)]
@@ -574,7 +600,7 @@ def buat_pdf_rekap_kerusakan(keterangan, per_satuan, kepala, lebar_mm, baris_dat
         Spacer(1, 3 * mm),
         _tabel_data(
             ["Masih Rusak", "Rusak Berat", "Rusak Ringan", "Sudah Diperbaiki (Baik)", "Satuan Terdampak"], [53.4] * 5,
-            [[berat + ringan, berat, ringan, sudah_baik, len(per_satuan)]],
+            [[berat + ringan, berat, ringan, sudah_baik, sum(1 for s in per_satuan if s[0] != "-")]],
         ),
         Paragraph("Kerusakan yang Masih Ada", BAGIAN),
         _grafik_kerusakan_per_satuan(per_satuan),
@@ -615,7 +641,7 @@ def _tabel_kelompok(kepala, lebar_mm, kelompok):
     tabel = Table(baris, colWidths=[w * mm for w in lebar_mm], repeatRows=1)
     gaya = [
         ("BACKGROUND", (0, 0), (-1, 0), NAVY),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        *RATA,
         ("GRID", (0, 0), (-1, -1), 0.25, GARIS),
     ]
     for i in judul or [1]:
@@ -714,32 +740,30 @@ def laporan_tim_pdf(request, uid):
     return _pdf_response(request, buat_pdf_tim(k), f"laporan-tim-{slugify(k['ketua'].username)}.pdf")
 
 
-def buat_pdf_anggota(k, username):
-    """Per-anggota activity report filtered from konteks_tim()."""
+def buat_pdf_anggota(k, user, aktivitas):
+    """Activity report of one of the team's people: ``user`` from
+    konteks_tim()'s "personil", ``aktivitas`` their own newest activities."""
     ketua = k["ketua"]
-    user = next((u for u in k["anggota"] if u.username == username), None)
-    nama_anggota = (getattr(user, "nama", "") or (user.get_full_name() if user else "")) or username
-    aktivitas_user = [a for a in k["aktivitas"] if a["akun"].username == username]
-    for jenis in ("Pemeriksaan", "Perbaikan", "Penambahan"):
-        pass  # filtered per-jenis below
+    nama_anggota = user.nama or user.get_full_name() or user.username
     isi = [
         _kop(
-            f"AKTIVITAS ANGGOTA TIM",
+            "AKTIVITAS ANGGOTA TIM",
             k["keterangan_filter"],
         ),
         Paragraph("Identitas", BAGIAN),
         _tabel_kunci_nilai([
             ("Nama", nama_anggota),
-            ("Username", username),
-            ("Keanggotaan", getattr(user, "keanggotaan", "-") if user else "-"),
-            (getattr(user, "label_nip", "NIP/NRP"), getattr(user, "nip", "-") if user else "-"),
+            ("Username", user.username),
+            ("Keanggotaan", user.keanggotaan),
+            (user.label_nip, user.nip),
             ("Tim", ketua.get_full_name() or ketua.username),
             ("Periode", k["keterangan_filter"]),
         ]),
     ]
     for jenis in ("Pemeriksaan", "Perbaikan", "Penambahan"):
-        rows = [a for a in aktivitas_user if a["kegiatan"] == jenis]
-        isi.append(Paragraph(f"{jenis} ({len(rows)})", BAGIAN))
+        rows = [a for a in aktivitas if a["kegiatan"] == jenis]
+        # The real count: the rows are the newest activities only.
+        isi.append(Paragraph(f"{jenis} ({user.jumlah[jenis.lower()]})", BAGIAN))
         if rows:
             isi.append(_tabel_data(
                 ["No", "Tanggal", "Kendaraan", "Golongan", "Rincian", "Personil"],
@@ -752,12 +776,17 @@ def buat_pdf_anggota(k, username):
             ))
         else:
             isi.append(_p("Tidak ada data."))
+    if len(aktivitas) < sum(user.jumlah.values()):
+        isi.append(_p(f"Menampilkan {len(aktivitas)} kegiatan terbaru. Persempit periode untuk yang lebih lama."))
     return _dokumen(isi, f"Aktivitas {nama_anggota}")
 
 
 @login_required
 def laporan_anggota_pdf(request, uid, username):
-    from .laporan_tim import konteks_tim
+    from .laporan_tim import _aktivitas, konteks_tim
 
     k = konteks_tim(request, uid)
-    return _pdf_response(request, buat_pdf_anggota(k, username), f"aktivitas-{slugify(username)}.pdf")
+    user = next((u for u in k["personil"] if u.username == username), None)
+    if user is None:
+        raise Http404
+    return _pdf_response(request, buat_pdf_anggota(k, user, _aktivitas(k["f"], [user])), f"aktivitas-{slugify(username)}.pdf")

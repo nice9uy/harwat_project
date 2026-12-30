@@ -36,7 +36,7 @@ who inspected it. `dipilih` is the inspection whose row was clicked.
                     <td class="px-3 py-2 tabular-nums">{{ hasil.jumlah_baik }}</td>
                     <td class="px-3 py-2 tabular-nums{% if hasil.jumlah_perlu %} font-medium text-red-600 dark:text-red-400{% endif %}">{{ hasil.jumlah_perlu }}</td>
                     <td class="px-3 py-2">
-                        {% url 'accounts:laporan_pemeriksaan_pdf' vehicle.group_kendaraan hasil.uuid as url_pdf %}
+                        {% url 'accounts:laporan_pemeriksaan_pdf' hasil.kode hasil.uuid as url_pdf %}
                         {% include "accounts/_tombol_pdf.html" with url=url_pdf judul="Laporan lengkap pemeriksaan ini (PDF)" %}
                     </td>
                 </tr>

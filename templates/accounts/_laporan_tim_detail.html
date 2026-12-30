@@ -298,6 +298,9 @@ and the team's newest activity, for the report's period and group.
                 </nav>
             </div>
             </template>
+            {% if aktivitas|length >= maks_aktivitas %}
+            <p class="px-4 py-2 text-xs text-slate-500 dark:text-slate-400 border-t border-slate-100 dark:border-slate-700 shrink-0">Daftar diambil dari {{ maks_aktivitas }} kegiatan terbaru tim. Kegiatan lama anggota ini ada di PDF.</p>
+            {% endif %}
         </div>
     </div>
 </div>

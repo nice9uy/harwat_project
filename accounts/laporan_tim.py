@@ -191,6 +191,8 @@ def konteks_tim(request, uid):
         # The Ketua Tim with their biodata and own counts, like a member row.
         "ketua_baris": next(u for u in users if u.pk == ketua.user_id),
         "anggota": baris_anggota,
+        # Everyone of the team, whatever the period: who has a PDF of their own.
+        "personil": users,
         "berperiode": berperiode,
         "total": _total(jumlah, list(urutan)),
         "aktivitas": _aktivitas(f, users),

@@ -16,6 +16,7 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import urlencode
 from openpyxl import Workbook
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
@@ -82,6 +83,12 @@ def _keterangan_filter(f):
     return " · ".join(bagian)
 
 
+def bersih(nilai):
+    """``nilai`` without the control characters (text pasted from Word has
+    them) that an Excel or Word file can't hold; anything but text as it is."""
+    return ILLEGAL_CHARACTERS_RE.sub(" ", nilai) if isinstance(nilai, str) else nilai
+
+
 def teks_saja(ws):
     """Typed text stays text: openpyxl would write a cell starting with "="
     (a Keterangan, a Merk/Type) as a formula that Excel runs on opening."""
@@ -91,17 +98,18 @@ def teks_saja(ws):
                 sel.data_type = "s"
 
 
-def _excel(judul, header, rows, f, nama_file):
-    """The report as an .xlsx sheet: title, filter line, styled header, data."""
+def _excel(judul, header, rows, f, nama_file, keterangan=None):
+    """The report as an .xlsx sheet: title, filter line (``keterangan``, or what
+    ``f`` says), styled header, data."""
     wb = Workbook()
     ws = wb.active
     ws.title = judul[:31].replace("/", "-")
     ws.append([judul])
-    ws.append([f"{_keterangan_filter(f)} · dicetak {timezone.localtime():%d-%m-%Y %H:%M}"])
+    ws.append([bersih(keterangan or _keterangan_filter(f)) + f" · dicetak {timezone.localtime():%d-%m-%Y %H:%M}"])
     ws.append([])
     ws.append(["No"] + header)
     for nomor, baris in enumerate(rows, start=1):
-        ws.append([nomor] + list(baris))
+        ws.append([nomor] + [bersih(sel) for sel in baris])
     teks_saja(ws)
 
     ws["A1"].font = Font(bold=True, size=14, color="0B1F3A")
@@ -424,8 +432,14 @@ def rekap_kerusakan(request):
         "Tanggal", "No. Registrasi", "Merk/Type", "Jenis Kendaraan", "Satuan", "Sparepart / Komponen",
         "Kondisi", "Sumber", "Oleh", "Keterangan",
     ]
+    keterangan = [_keterangan_filter(f).replace("Semua golongan", "Semua jenis kendaraan")]
+    if f["kondisi"]:
+        keterangan.append(f"Kondisi sekarang {label[f['kondisi']]}")
+    if q:
+        keterangan.append(f'cari "{request.GET.get("q", "").strip()}"')
+    keterangan = " · ".join(keterangan)
     if request.GET.get("unduh") == "excel":
-        return _excel("Rekap Kerusakan", header, rows, f, "rekap-kerusakan.xlsx")
+        return _excel("Rekap Kerusakan", header, rows, f, "rekap-kerusakan.xlsx", keterangan)
     if request.GET.get("unduh") == "pdf":
         from . import laporan_pdf
 
@@ -436,13 +450,8 @@ def rekap_kerusakan(request):
                 per_satuan.setdefault(baris[4], [0, 0])[0 if urutan[-1] == "RB" else 1] += 1
             else:
                 sudah_baik += 1
-        keterangan = [_keterangan_filter(f).replace("Semua golongan", "Semua jenis kendaraan")]
-        if f["kondisi"]:
-            keterangan.append(f"Kondisi sekarang {label[f['kondisi']]}")
-        if q:
-            keterangan.append(f'cari "{request.GET.get("q", "").strip()}"')
         return laporan_pdf._pdf_response(request, laporan_pdf.buat_pdf_rekap_kerusakan(
-            " · ".join(keterangan), [(nama, b, r) for nama, (b, r) in per_satuan.items()],
+            keterangan, [(nama, b, r) for nama, (b, r) in per_satuan.items()],
             header, [10, 22, 24, 24, 22, 34, 34, 34, 22, 18, 23], rows, sudah_baik=sudah_baik,
         ), "rekap-kerusakan.pdf")
 
@@ -560,18 +569,15 @@ def laporan_pemeriksaan_detail(request, uid):
     """Modal for a Laporan Pemeriksaan row: every inspection of that vehicle
     (the clicked one highlighted) and the personnel who inspected it."""
     vehicle = get_object_or_404(Vehicle, uuid=uid)
-    cfg = golongan.for_vehicle(vehicle)
-    riwayat = []
-    if cfg is not None:
-        riwayat = list(
-            _milik(cfg.pemeriksaan_model.objects.filter(vehicle=vehicle), "pemeriksa__akun", _cakupan(request))
-            .select_related("pemeriksa__satuan")
-            .annotate(
-                jumlah_item=Count("items"),
-                jumlah_perlu=Count("items", filter=~Q(items__kondisi__in=cfg.baik)),
-            )
-            .order_by("-dibuat_pada", "-id")
+    users = _cakupan(request)
+    riwayat = _riwayat(lambda cfg: (
+        _milik(cfg.pemeriksaan_model.objects.filter(vehicle=vehicle), "pemeriksa__akun", users)
+        .select_related("pemeriksa__satuan")
+        .annotate(
+            jumlah_item=Count("items"),
+            jumlah_perlu=Count("items", filter=~Q(items__kondisi__in=cfg.baik)),
         )
+    ))
     for hasil in riwayat:
         hasil.jumlah_baik = hasil.jumlah_item - hasil.jumlah_perlu
     return render(request, "accounts/_laporan_pemeriksaan_detail.html", {
@@ -581,6 +587,19 @@ def laporan_pemeriksaan_detail(request, uid):
         "dipilih": _id_dipilih(request, "pemeriksaan"),
         "tab": "personil" if request.GET.get("tab") == "personil" else "riwayat",
     })
+
+
+def _riwayat(catatan):
+    """The records ``catatan(cfg)`` gives over every group's form, newest
+    first (a vehicle that changed group has them on two), each with its
+    group's code as ``kode``: its PDF is opened by that."""
+    hasil = []
+    for kode, cfg in golongan.GOLONGAN.items():
+        for r in catatan(cfg):
+            r.kode = kode
+            hasil.append(r)
+    hasil.sort(key=lambda r: (r.dibuat_pada, r.pk), reverse=True)
+    return hasil
 
 
 def _per_orang(daftar, atribut):
@@ -608,14 +627,11 @@ def laporan_perbaikan_detail(request, uid):
     """Modal for a Laporan Perbaikan row: every repair of that vehicle (the
     clicked one highlighted) and the personnel who repaired it."""
     vehicle = get_object_or_404(Vehicle, uuid=uid)
-    cfg = golongan.for_vehicle(vehicle)
-    riwayat = []
-    if cfg is not None:
-        riwayat = list(
-            _milik(cfg.perbaikan_model.objects.filter(item__pemeriksaan__vehicle=vehicle), "teknisi__akun", _cakupan(request))
-            .select_related("item", "teknisi__satuan")
-            .order_by("-dibuat_pada", "-id")
-        )
+    users = _cakupan(request)
+    riwayat = _riwayat(lambda cfg: (
+        _milik(cfg.perbaikan_model.objects.filter(item__pemeriksaan__vehicle=vehicle), "teknisi__akun", users)
+        .select_related("item", "teknisi__satuan")
+    ))
     return render(request, "accounts/_laporan_perbaikan_detail.html", {
         "vehicle": vehicle,
         "riwayat": riwayat,

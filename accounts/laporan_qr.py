@@ -40,6 +40,8 @@ def qr_word(judul, kendaraan, nama_file):
     """A4 sheet(s) with a grid of ``kendaraan``'s QR codes (the same image as
     on the vehicle list: Kemhan logo, No. Registrasi underneath), each over
     its Merk/Type: KOLOM across, BARIS_PER_HALAMAN rows to a page."""
+    from .laporan import bersih
+
     doc = Document()
     bagian = doc.sections[0]
     bagian.page_width, bagian.page_height = Mm(210), Mm(297)
@@ -78,7 +80,7 @@ def qr_word(judul, kendaraan, nama_file):
             bawah = sel.add_paragraph()
             _rapat(bawah)
             bawah.alignment = WD_ALIGN_PARAGRAPH.CENTER
-            bawah.add_run(v.merek[:40]).font.size = Pt(8)
+            bawah.add_run(bersih(v.merek[:40])).font.size = Pt(8)
 
     isi = io.BytesIO()
     doc.save(isi)
