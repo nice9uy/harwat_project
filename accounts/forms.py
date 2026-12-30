@@ -130,7 +130,10 @@ def _cek_ketua(form, cleaned):
 
 def _cek_matra(form, cleaned):
     """An Admin, a Ketua Tim and a Tim member have a matra (roles.BERMATRA);
-    nobody else does."""
+    nobody else does. A Tim member's is their Ketua Tim's, whatever was picked."""
+    if cleaned.get("keanggotaan") in roles.TIM and cleaned.get("ketua_tim"):
+        from .satuan_tim import matra_ketua
+        cleaned["matra"] = matra_ketua(cleaned["ketua_tim"]) or cleaned.get("matra")
     if cleaned.get("keanggotaan") in roles.BERMATRA and not cleaned.get("matra"):
         form.add_error("matra", "Pilih matra untuk user ini.")
 
@@ -182,8 +185,10 @@ def simpan_satuan(user, satuan):
 
 def simpan_matra(user, kode, matra):
     """Keep the matra on the user's AkunPublik for the roles that have one
-    (roles.BERMATRA); clear it for any other role."""
+    (roles.BERMATRA); clear it for any other role. A team has one matra."""
     AkunPublik.objects.filter(user=user).update(matra=matra if kode in roles.BERMATRA else "")
+    from .satuan_tim import samakan_matra
+    samakan_matra(user)
 
 
 MASIH_PUNYA_ANGGOTA = "Ketua Tim ini masih punya anggota. Pindahkan anggotanya ke ketua lain dulu."
@@ -238,9 +243,10 @@ def terapkan_keanggotaan(user, kode, ketua=None, admin=None):
             Anggota.objects.get(pk=ketua.pk).add_child(user=user)
         elif node.get_parent().pk != ketua.pk:
             node.move(ketua, pos="last-child")
-        # In a (new) team: the member's Satuan becomes their Ketua Tim's.
-        from .satuan_tim import samakan_anggota
+        # In a (new) team: the member's Satuan and matra become their Ketua Tim's.
+        from .satuan_tim import samakan_anggota, samakan_matra
         samakan_anggota(user)
+        samakan_matra(user)
     elif node is not None:
         node.delete()
 
@@ -293,7 +299,8 @@ class UserCreateForm(_SatuanAkunMixin, forms.ModelForm):
             self.fields["matra"].initial = getattr(getattr(di_bawah, "publik", None), "matra", "")
         # A Tim member added under a Ketua Tim serves in that Ketua Tim's matra:
         # no choice shown (clean_matra fills it in).
-        self.matra_ketua = getattr(getattr(ketua.user, "publik", None), "matra", "") if ketua is not None else ""
+        from .satuan_tim import matra_ketua
+        self.matra_ketua = matra_ketua(ketua) if ketua is not None else ""
         if self.matra_ketua:
             self.fields["matra"].widget = forms.HiddenInput()
         hanya = roles.KETUA_TIM if admin is not None else None
@@ -356,6 +363,13 @@ class UserCreateForm(_SatuanAkunMixin, forms.ModelForm):
         return user
 
 
+def _lengkapi_kunci(vpn):
+    """A peer without a key pair is left out of the server's config: it never connects."""
+    if not vpn.private_key:
+        from .vpn_utils import generate_keypair
+        vpn.private_key, vpn.public_key = generate_keypair()
+
+
 class UserEditForm(_SatuanAkunMixin, forms.Form):
     """Change an existing user's keanggotaan and, for Tim members, their Ketua Tim."""
 
@@ -392,6 +406,7 @@ class UserEditForm(_SatuanAkunMixin, forms.Form):
         self._siapkan_satuan(getattr(getattr(user, "publik", None), "satuan", None))
         self.admin = admin
         kode_lama = roles.keanggotaan_kode(user)
+        self.kode_lama = kode_lama
         self.punya_ketua = kode_lama == roles.ADMIN_ROLE and Anggota.objects.filter(admin=user).exists()
 
     def clean(self):
@@ -410,6 +425,15 @@ class UserEditForm(_SatuanAkunMixin, forms.Form):
                 "keanggotaan",
                 MASIH_PUNYA_ANGGOTA,
             )
+        if kode and kode != self.kode_lama:
+            from .status import belum_selesai
+            if kerja := belum_selesai(self.user, self.kode_lama):
+                daftar = ", ".join(p["label"] for p in kerja)
+                self.add_error(
+                    "keanggotaan",
+                    f"{self.user.username} masih punya pekerjaan yang belum selesai ({daftar}). "
+                    "Pekerjaan itu harus disimpan, atau dibatalkan lewat menu Status, sebelum keanggotaannya diubah.",
+                )
         return cleaned
 
     def save(self):
@@ -421,7 +445,10 @@ class UserEditForm(_SatuanAkunMixin, forms.Form):
         simpan_bawahan(self.user, self.cleaned_data["keanggotaan"], self.cleaned_data.get("bawahan"))
         peer_name = self.cleaned_data.get("vpn_peer_name", "").strip()
         if peer_name:
-            VpnPeer.objects.update_or_create(user=self.user, defaults={"peer_name": peer_name})
+            vpn = VpnPeer.objects.filter(user=self.user).first() or VpnPeer(user=self.user)
+            vpn.peer_name = peer_name
+            _lengkapi_kunci(vpn)
+            vpn.save()
         else:
             VpnPeer.objects.filter(user=self.user).delete()
         return self.user
@@ -463,14 +490,12 @@ class VpnForm(forms.Form):
         return nilai
 
     def save(self, user):
-        from .vpn_utils import generate_keypair
         peer_name = self.cleaned_data.get("peer_name", "").strip()
         client_ip = self.cleaned_data.get("client_ip", "").strip()
         preshared_key = self.cleaned_data.get("preshared_key", "").strip()
         if peer_name:
             vpn = VpnPeer.objects.filter(user=user).first() or VpnPeer(user=user)
-            if not vpn.private_key:
-                vpn.private_key, vpn.public_key = generate_keypair()
+            _lengkapi_kunci(vpn)
             vpn.peer_name, vpn.preshared_key = peer_name, preshared_key
             # Still empty: VpnPeer.save() takes a free one.
             vpn.client_ip = client_ip or vpn.client_ip

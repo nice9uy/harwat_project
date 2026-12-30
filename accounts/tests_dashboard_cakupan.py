@@ -67,7 +67,10 @@ class DashboardCakupanTests(TestCase):
     def test_admin_pimpinan_and_superuser_see_everything(self):
         _user("bos", "Pimpinan")
         User.objects.create_superuser(username="root", password="rahasia-123")
-        self.assertIsNone(dashboard.cakupan_laporan(self.a.cabang))
+        # An Admin: every team of their matra, another Admin's too.
+        self.a.cabang.publik.matra = "darat"
+        self.a.cabang.publik.save()
+        self.assertTrue(self.a.semua | self.b.semua <= dashboard.cakupan_laporan(self.a.cabang))
         self.assertEqual(dashboard.cakupan_laporan(self.a.ketua), {self.a.ketua.pk, self.a.tim.pk})
         for username in ("cabang1", "bos", "root"):
             response = self._lihat(username)

@@ -343,9 +343,9 @@ class LaporanFilterSatuanTests(TestCase):
         self.assertEqual((semua.context["f"]["dari"], semua.context["f"]["sampai"]), (None, None))
         self.assertContains(semua, "B 1 BRAVO")
         # Anyone else: today; the vehicle added 3 days ago shows once the dates are emptied.
-        admin = User.objects.create_user(username="admin1", password="rahasia-123")
-        admin.groups.add(Group.objects.get(name="Admin"))
-        self.client.login(username="admin1", password="rahasia-123")
+        pimpinan = User.objects.create_user(username="pimpinan1", password="rahasia-123")
+        pimpinan.groups.add(Group.objects.get(name="Pimpinan"))
+        self.client.login(username="pimpinan1", password="rahasia-123")
         for nama in (
             "accounts:laporan_pemeriksaan", "accounts:laporan_perbaikan", "accounts:laporan_penambahan",
             "accounts:laporan_rusak",
@@ -418,7 +418,7 @@ class FormTambahMatraTests(TestCase):
 
 class LaporanPerTimTests(TestCase):
     """A Ketua Tim's reports hold their own team's work only; a Pimpinan Tim's
-    the teams they picked; Admin, Pimpinan and superusers see everything."""
+    the teams they picked; an Admin's their whole matra; Pimpinan and superusers see everything."""
 
     def setUp(self):
         from accounts.models import Anggota, BawahanPimpinan, KendaraanRusak, PerbaikanGolonganB
@@ -446,6 +446,8 @@ class LaporanPerTimTests(TestCase):
         BawahanPimpinan.objects.create(pimpinan=pimpinan, ketua=self.ketua[2])
         admin = User.objects.create_user(username="admin1", password="rahasia-123")
         admin.groups.add(Group.objects.get(name="Admin"))
+        admin.publik.matra = "darat"  # as the teams, which have none, count for
+        admin.publik.save()
 
     LAPORAN = ("accounts:laporan_pemeriksaan", "accounts:laporan_perbaikan", "accounts:laporan_penambahan", "accounts:laporan_rusak")
 

@@ -102,12 +102,18 @@ def cakupan(user):
     return users
 
 
+def matra_akun(user):
+    """The matra ``user`` works in: their own, else that of the one above
+    them (_matra_pengguna), else ""."""
+    return getattr(getattr(user, "publik", None), "matra", "") or _matra_pengguna().get(user.pk, "")
+
+
 def _cakupan_dasbor(user):
     """cakupan(), but an Admin's dashboard holds every team (of the matra it
-    is locked to, see cakupan_matra)."""
+    is locked to, see cakupan_matra). An Admin without a matra: their own teams."""
     from . import roles
 
-    if roles.keanggotaan_kode(user) == roles.ADMIN_ROLE:
+    if roles.keanggotaan_kode(user) == roles.ADMIN_ROLE and matra_akun(user):
         return None
     return cakupan(user)
 
@@ -115,14 +121,14 @@ def _cakupan_dasbor(user):
 def cakupan_laporan(user):
     """User pks whose work ``user`` sees in Laporan Pemeriksaan, Perbaikan,
     Rusak and Penambahan: a Ketua Tim their own team, a Pimpinan Tim the teams
-    they picked (cakupan()), an Admin everyone of their own matra; None,
-    meaning everything, for a superuser and a Pimpinan (and an Admin with no
-    matra yet)."""
+    they picked (cakupan()), an Admin everyone of their own matra (their own
+    teams while they have no matra); None, meaning everything, for a
+    superuser and a Pimpinan."""
     from . import roles
 
     if roles.keanggotaan_kode(user) == roles.ADMIN_ROLE:
-        matra = getattr(getattr(user, "publik", None), "matra", "") or _matra_pengguna().get(user.pk, "")
-        return pengguna_matra(matra) if matra else None
+        if matra := matra_akun(user):
+            return pengguna_matra(matra)
     return cakupan(user)
 
 

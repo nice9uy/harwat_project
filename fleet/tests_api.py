@@ -178,8 +178,16 @@ class VehicleApiCrudTests(TransactionTestCase):
 
 class FleetSummaryApiTests(TransactionTestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="teknisi1", password="rahasia-123")
+        self.user = User.objects.create_superuser(username="root1", password="rahasia-123")
         self.headers = _auth_headers(self.user)
+
+    def test_summary_is_for_a_superuser(self):
+        biasa = User.objects.create_user(username="teknisi1", password="rahasia-123")
+        with TestClient(api) as client:
+            self.assertEqual(client.get("/api/fleet/summary", headers=_auth_headers(biasa)).status_code, 403)
+            # Read from the database: a token outlives the account's role.
+            User.objects.filter(pk=self.user.pk).update(is_active=False)
+            self.assertEqual(client.get("/api/fleet/summary", headers=self.headers).status_code, 403)
 
     def test_summary_without_token_returns_401(self):
         with TestClient(api) as client:

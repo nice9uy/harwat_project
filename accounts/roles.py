@@ -43,10 +43,11 @@ ADMIN = {ADMIN_ROLE}
 BERMATRA = {ADMIN_ROLE, KETUA_TIM, PIMPINAN_TIM, *TIM}
 
 # Admin roles form a ladder: a role on it is given, changed or deleted only
-# by someone higher up (Superuser > Admin). A Pimpinan stands beside the
-# Admin: only a superuser makes, changes or deletes one. Roles off the ladder
-# are open to anyone who can reach Pengaturan.
-TINGKAT = {SUPERUSER: 3, ADMIN_ROLE: 2, "pimpinan": 2}
+# by someone higher up (Superuser > Admin). A Pimpinan and a Pimpinan Ketua
+# Tim stand beside the Admin: only a superuser makes, changes or deletes one
+# (either sees teams of other Admins). Roles off the ladder are open to anyone
+# who can reach Pengaturan.
+TINGKAT = {SUPERUSER: 3, ADMIN_ROLE: 2, "pimpinan": 2, PIMPINAN_TIM: 2}
 
 # Group name for every role except Superuser.
 GROUP_NAMES = {kode: label for kode, label in KEANGGOTAAN if kode != SUPERUSER}

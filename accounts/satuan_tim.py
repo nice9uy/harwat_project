@@ -1,4 +1,4 @@
-"""A Tim member's Satuan follows their Ketua Tim's.
+"""A Tim member's Satuan and matra follow their Ketua Tim's.
 
 The reports and the dashboard credit work to the Satuan on the worker's
 biodata (Laporan.satuan): a vehicle a member added counts for the member's
@@ -9,6 +9,9 @@ another team, a member's own biodata or account saved, a Ketua Tim's Satuan
 changed (their whole team follows). A Ketua Tim's own account and biodata are
 kept the same too: whichever was changed last counts, in Pengaturan or in Info
 Profil. `manage.py samakan_satuan_tim` brings data from before this into line.
+
+The matra (AkunPublik.matra) is a team's too: a member with another one would
+drop out of their Ketua Tim's dashboard, which shows one matra.
 """
 from .models import AkunPublik, Anggota, Laporan
 
@@ -63,6 +66,34 @@ def samakan(user):
     if Anggota.objects.filter(user=user, depth=1).exists():
         return samakan_tim(user)
     return samakan_anggota(user)
+
+
+def matra_ketua(node):
+    """The matra of the Ketua Tim node ``node``'s team: the Ketua Tim's own,
+    else their Admin's, else ""."""
+    matra = dict(AkunPublik.objects.filter(user__in=[node.user_id, node.admin_id]).values_list("user", "matra"))
+    return matra.get(node.user_id) or matra.get(node.admin_id) or ""
+
+
+def samakan_matra_tim(node):
+    """Every member under the Ketua Tim node ``node`` onto the team's matra
+    (when it has none, members keep theirs)."""
+    matra = matra_ketua(node)
+    if not matra:
+        return 0
+    anggota = node.get_children().values_list("user_id", flat=True)
+    return AkunPublik.objects.filter(user__in=list(anggota)).exclude(matra=matra).update(matra=matra)
+
+
+def samakan_matra(user):
+    """After ``user``'s matra or team may have changed: a Ketua Tim's team
+    follows them, a member follows their Ketua Tim, and the teams of an Admin
+    whose Ketua Tim have no matra of their own follow the Admin."""
+    node = Anggota.objects.filter(user=user).first()
+    if node is not None:
+        samakan_matra_tim(node if node.is_root() else node.get_parent())
+    for ketua in Anggota.objects.filter(admin=user, depth=1, user__publik__matra=""):
+        samakan_matra_tim(ketua)
 
 
 def biodata_disimpan(biodata):

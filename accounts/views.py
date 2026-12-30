@@ -89,7 +89,7 @@ def _matra_terkunci(user):
     Pimpinan Tim sees the teams picked for them, whatever their matra."""
     if user.is_superuser or roles.keanggotaan_kode(user) not in (roles.ADMIN_ROLE, roles.KETUA_TIM):
         return ""
-    return getattr(getattr(user, "publik", None), "matra", "") or dashboard._matra_pengguna().get(user.pk, "")
+    return dashboard.matra_akun(user)
 
 
 def _matra_dashboard(request):
@@ -414,11 +414,9 @@ def anggota_tim_ubah_view(request, user_uid):
         raise Http404
     if not _kelola_tim(request, kode, ketua):
         return HttpResponse(status=403)
-    # An inspection still in progress (an auto-saved draft) belongs to the
-    # member's current role: moving them now would strand it, so refuse.
-    belum_selesai = list(
-        DraftPemeriksaan.objects.filter(pemeriksa=target).select_related("vehicle").order_by("-diperbarui_pada")
-    )
+    # Work still in progress belongs to the member's current role: moving
+    # them now would strand it, so refuse.
+    belum_selesai = status.belum_selesai(target, roles.keanggotaan_kode(target))
     if belum_selesai:
         return render(request, "accounts/_anggota_tim_ubah_blokir.html", {
             "target": target, "belum_selesai": belum_selesai,
@@ -500,11 +498,10 @@ def anggota_tim_vpn_hapus_view(request, user_uid):
         return HttpResponse(status=403)
     vpn = get_object_or_404(VpnPeer, user=target)
     node = Anggota.objects.filter(user=target).first()
-    pesan = None
     if target.is_superuser or target == request.user:
         pesan = f"User {target.username} tidak bisa dihapus."
-    elif node is not None and node.get_children_count():
-        pesan = f"Ketua Tim {target.username} masih punya anggota. Hapus atau pindahkan anggotanya dulu."
+    else:
+        pesan = _halangan_hapus(target)
     if pesan:
         return render(request, "accounts/_user_delete_blocked.html", {
             "akun": target, "keanggotaan": keanggotaan_label(target), "pesan": pesan,
@@ -517,7 +514,7 @@ def anggota_tim_vpn_hapus_view(request, user_uid):
             return redirect("accounts:anggota_tim")
         del request.session[session_key]
         if not _hapus_akun(target, node):
-            messages.error(request, f"Ketua Tim {target.username} masih punya anggota. Hapus atau pindahkan anggotanya dulu.")
+            messages.error(request, _halangan_hapus(target) or f"User {target.username} tidak bisa dihapus.")
             return redirect("accounts:anggota_tim")
         messages.success(request, f"VPN dan akun {target.username} berhasil dihapus.")
         return redirect("accounts:anggota_tim")
@@ -1181,13 +1178,10 @@ def user_delete(request, uid):
     """
     akun = get_object_or_404(User, publik__uuid=uid)
     node = getattr(akun, "anggota", None)
-    pesan = None
     if akun.is_superuser or not _boleh_ubah(request, akun):
         pesan = f"User {akun.username} tidak bisa dihapus."
-    elif node is not None and node.get_children_count():
-        pesan = f"Ketua Tim {akun.username} masih punya anggota. Hapus atau pindahkan anggotanya dulu."
-    elif Anggota.objects.filter(admin=akun).exists():
-        pesan = f"Admin {akun.username} masih punya Ketua Tim. Hapus Ketua Tim-nya dulu."
+    else:
+        pesan = _halangan_hapus(akun)
     if pesan:
         # The Hapus button loads this into the modal: explain there, since a
         # redirect would put the whole Pengaturan page inside the modal.
@@ -1206,7 +1200,7 @@ def user_delete(request, uid):
             return redirect("accounts:pengaturan")
         del request.session[session_key]
         if not _hapus_akun(akun, node):
-            messages.error(request, f"Ketua Tim {akun.username} masih punya anggota. Hapus atau pindahkan anggotanya dulu.")
+            messages.error(request, _halangan_hapus(akun) or f"User {akun.username} tidak bisa dihapus.")
             return redirect("accounts:pengaturan")
         messages.success(request, f"User {akun.username} berhasil dihapus.")
         return redirect("accounts:pengaturan")
@@ -1219,22 +1213,35 @@ def user_delete(request, uid):
     })
 
 
+def _halangan_hapus(akun):
+    """Why the account can't be deleted yet (someone is still under it), or ""."""
+    node = Anggota.objects.filter(user=akun).first()
+    if node is not None and node.get_children_count():
+        return f"Ketua Tim {akun.username} masih punya anggota. Hapus atau pindahkan anggotanya dulu."
+    if Anggota.objects.filter(admin=akun).exists():
+        return f"Admin {akun.username} masih punya Ketua Tim. Hapus Ketua Tim-nya dulu."
+    return ""
+
+
 def _hapus_akun(akun, node):
     """Delete an account and its place in the team tree; False (nothing
-    deleted) when its node has members after all.
+    deleted) when someone is under it after all.
 
     The confirmation checked for members, but one may have been added since:
     treebeard deletes a node with everything under it, so the node is locked
     (add_child locks it too) and checked again first."""
-    with transaction.atomic():
-        if node is not None:
-            node = Anggota.objects.select_for_update().filter(pk=node.pk).first()
-            if node is not None and node.numchild:
-                return False
-            # Delete the tree node through treebeard so the parent's child count stays right.
+    try:
+        with transaction.atomic():
             if node is not None:
-                node.delete()
-        akun.delete()
+                node = Anggota.objects.select_for_update().filter(pk=node.pk).first()
+                if node is not None and node.numchild:
+                    return False
+                # Delete the tree node through treebeard so the parent's child count stays right.
+                if node is not None:
+                    node.delete()
+            akun.delete()
+    except IntegrityError:  # an Admin who got a Ketua Tim just now (Anggota.admin is PROTECT)
+        return False
     return True
 
 

@@ -188,7 +188,7 @@ podman exec -it podman_app1_1 python manage.py createsuperuser             # sup
 podman exec -it podman_app1_1 python manage.py changepassword <username>   # ganti password
 podman exec podman_app1_1 python manage.py buka_blokir_ip 203.0.113.7      # buka blokir satu IP/CIDR
 podman exec podman_app1_1 python manage.py buka_blokir_ip --semua          # buka semua blokir IP
-podman exec podman_app1_1 python manage.py samakan_satuan_tim              # tampilkan anggota yang satuannya beda dari Ketua Tim
+podman exec podman_app1_1 python manage.py samakan_satuan_tim              # tampilkan anggota yang satuan atau matranya beda dari Ketua Tim
 podman exec podman_app1_1 python manage.py samakan_satuan_tim --terapkan   # samakan sungguhan
 ```
 
@@ -353,7 +353,8 @@ walaupun VPN-nya masih tersambung.
 | Tim Penambahan Data | Form Tambah |
 | Tim Pemeriksaan Rusak/Tidak Layak | Form Rusak/Tidak Layak Pakai |
 
-Akun Pimpinan hanya bisa dibuat, diubah, dan dihapus oleh superuser. Password awal akun baru
+Akun Pimpinan dan Pimpinan Ketua Tim hanya bisa dibuat, diubah, dan dihapus oleh superuser.
+Matra dan satuan anggota tim selalu mengikuti Ketua Tim-nya. Password awal akun baru
 adalah `12345` — minta setiap pengguna menggantinya lewat menu Ganti Password.
 
 Golongan kendaraan: Golongan B, Motor, Kendaraan Diesel, Jeep Diesel, RANPUR, RANTIS, RANSUS,

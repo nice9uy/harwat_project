@@ -47,6 +47,19 @@ def pekerjaan(user):
     return sorted(daftar, key=lambda p: p["waktu"], reverse=True)
 
 
+def belum_selesai(user, kode):
+    """The unsaved work (pekerjaan(), each with a ``label``) that keeps a
+    ``user`` with role ``kode`` from getting another role: it belongs to the
+    Tim role, and only the Tim roles have the forms and the Status menu to
+    save or cancel it with."""
+    if kode not in roles.TIM:
+        return []
+    daftar = pekerjaan(user)
+    for p in daftar:
+        p["label"] = f"{p['jenis']} {p['vehicle'].nopol if p['vehicle'] else p['keterangan']}".strip()
+    return daftar
+
+
 def status_tim(admin):
     """Every Tim member under ``admin`` (dashboard.cakupan), by Ketua Tim then
     username, each with the work they have under way (empty: Tidak Aktif)."""

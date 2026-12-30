@@ -7,13 +7,13 @@
     </div>
     <p class="text-sm text-slate-600 dark:text-slate-300">
         <span class="font-medium">{{ target.username }}</span> masih punya pekerjaan yang belum selesai.
-        Selesaikan dan kirim dulu pemeriksaannya, baru timnya bisa diubah.
+        Pekerjaan itu harus disimpan, atau dibatalkan lewat menu Status-nya, sebelum timnya diubah.
     </p>
     <ul class="mt-3 divide-y divide-slate-200 dark:divide-slate-700 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 text-sm">
-        {% for draft in belum_selesai %}
+        {% for kerja in belum_selesai %}
         <li class="flex items-center justify-between gap-3 px-3 py-2">
-            <span class="font-medium text-amber-800 dark:text-amber-300">Pemeriksaan {{ draft.vehicle.nopol }}</span>
-            <span class="text-xs text-amber-700 dark:text-amber-400">terakhir diisi {{ draft.diperbarui_pada|date:"d M Y H:i" }}</span>
+            <span class="font-medium text-amber-800 dark:text-amber-300">{{ kerja.label }}</span>
+            <span class="text-xs text-amber-700 dark:text-amber-400">{{ kerja.waktu|date:"d M Y H:i" }}</span>
         </li>
         {% endfor %}
     </ul>

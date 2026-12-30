@@ -17,7 +17,8 @@
         {% if form.keanggotaan.errors %}<p class="text-xs text-red-600 dark:text-red-400 mt-1">{{ form.keanggotaan.errors.0 }}</p>{% endif %}
         {% if not form.ada_ketua %}<p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Tim Pemeriksaan, Tim Penambahan Data, Tim Perbaikan dan Tim Pemeriksaan Rusak/Tidak Layak bisa dipilih setelah ada Ketua Tim.</p>{% endif %}
     </div>
-    <div x-show="['admin', 'ketua_tim', 'pimpinan_tim', 'tim_pemeriksaan', 'tim_penambahan_data', 'tim_perbaikan', 'tim_tidak_layak'].includes(keanggotaan)" x-cloak>
+    {# A Tim member's matra is their Ketua Tim's: asked only when that one has none (the error says so). #}
+    <div x-show="['admin', 'ketua_tim', 'pimpinan_tim'{% if form.matra.errors %}, 'tim_pemeriksaan', 'tim_penambahan_data', 'tim_perbaikan', 'tim_tidak_layak'{% endif %}].includes(keanggotaan)" x-cloak>
         <label for="{{ form.matra.id_for_label }}" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Matra</label>
         {{ form.matra }}
         {% if form.matra.errors %}<p class="text-xs text-red-600 dark:text-red-400 mt-1">{{ form.matra.errors.0 }}</p>{% endif %}
@@ -42,6 +43,7 @@
     <div x-show="['tim_pemeriksaan', 'tim_penambahan_data', 'tim_perbaikan', 'tim_tidak_layak'].includes(keanggotaan)" x-cloak>
         <label for="{{ form.ketua_tim.id_for_label }}" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Ketua Tim</label>
         {{ form.ketua_tim }}
+        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Matra dan satuan anggota mengikuti Ketua Tim-nya.</p>
         {% if form.ketua_tim.errors %}<p class="text-xs text-red-600 dark:text-red-400 mt-1">{{ form.ketua_tim.errors.0 }}</p>{% endif %}
     </div>
     <div>

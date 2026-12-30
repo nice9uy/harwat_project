@@ -96,6 +96,18 @@ def _update_vehicle(obj):
         _save_vehicle(obj)
 
 
+async def _hanya_superuser(request):
+    # Like the Kendaraan menu: vehicles are listed, counted, added, changed
+    # and deleted by a superuser only (any other account would sidestep its
+    # role's menus). Read from the database, not the token: the account
+    # may have changed since the token was issued.
+    from django.contrib.auth import get_user_model
+
+    uid = extract_user_id_from_context(request)
+    if not uid or not await get_user_model().objects.filter(pk=uid, is_active=True, is_superuser=True).aexists():
+        raise HTTPException(status_code=403, detail="Superuser only")
+
+
 @api.viewset("/api/vehicles")
 class VehicleViewSet(ListMixin, RetrieveMixin, CreateMixin, UpdateMixin, DestroyMixin, ViewSet):
     queryset = Vehicle.objects.all()
@@ -105,23 +117,12 @@ class VehicleViewSet(ListMixin, RetrieveMixin, CreateMixin, UpdateMixin, Destroy
     auth = [access_auth]
     guards = [IsAuthenticated()]
 
-    async def _hanya_superuser(self):
-        # Like the Kendaraan menu: vehicles are listed, added, changed and
-        # deleted by a superuser only (any other account would sidestep its
-        # role's menus). Read from the database, not the token: the account
-        # may have changed since the token was issued.
-        from django.contrib.auth import get_user_model
-
-        uid = extract_user_id_from_context(self.request)
-        if not uid or not await get_user_model().objects.filter(pk=uid, is_active=True, is_superuser=True).aexists():
-            raise HTTPException(status_code=403, detail="Superuser only")
-
     async def get_queryset(self):
-        await self._hanya_superuser()
+        await _hanya_superuser(self.request)
         return await super().get_queryset()
 
     async def perform_create(self, obj):
-        await self._hanya_superuser()
+        await _hanya_superuser(self.request)
         await sync_to_async(_save_vehicle)(obj)
 
     async def perform_update(self, obj):
@@ -133,4 +134,5 @@ async def fleet_summary(request, x_real_ip: Annotated[str | None, Header(alias="
     from accounts.keamanan import tolak_bila_diblokir  # accounts depends on fleet, not the other way round
 
     await tolak_bila_diblokir(x_real_ip)
+    await _hanya_superuser(request)
     return await sync_to_async(get_fleet_summary)()

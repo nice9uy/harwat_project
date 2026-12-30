@@ -1,4 +1,4 @@
-"""Brings every Tim member's Satuan onto their Ketua Tim's, and a Ketua Tim's
+"""Brings every Tim member's Satuan and matra onto their Ketua Tim's, and a Ketua Tim's
 biodata onto their account's (accounts/satuan_tim.py), for the data from before the rule. Shows what would change unless --terapkan.
 
     python manage.py samakan_satuan_tim              # what would change
@@ -7,20 +7,28 @@ biodata onto their account's (accounts/satuan_tim.py), for the data from before 
 from django.core.management.base import BaseCommand
 from django.db import transaction
 
-from accounts import satuan_tim
+from accounts import roles, satuan_tim
 from accounts.models import AkunPublik, Anggota, Laporan, Satuan
 
 
 class Command(BaseCommand):
-    help = "Samakan satuan anggota tim dengan satuan Ketua Tim-nya."
+    help = "Samakan satuan dan matra anggota tim dengan satuan Ketua Tim-nya."
 
     def add_arguments(self, parser):
         parser.add_argument("--terapkan", action="store_true", help="benar-benar ubah (tanpa ini: hanya tampilkan)")
 
     def handle(self, terapkan=False, **options):
         nama = dict(Satuan.objects.values_list("pk", "nama"))
-        beda = 0
+        label_matra = dict(roles.MATRA)
+        beda = beda_matra = 0
         for ketua in Anggota.objects.filter(depth=1).select_related("user"):
+            if matra := satuan_tim.matra_ketua(ketua):
+                for anggota in ketua.get_children().exclude(user__publik__matra=matra).select_related("user__publik"):
+                    beda_matra += 1
+                    self.stdout.write(
+                        f"  {anggota.user.username}: {label_matra.get(anggota.user.publik.matra, 'tanpa matra')}"
+                        f" -> {label_matra[matra]} (Ketua Tim {ketua.user.username})"
+                    )
             satuan = satuan_tim.satuan_ketua(ketua.user)
             if not satuan:
                 self.stdout.write(f"- Ketua Tim {ketua.user.username}: belum punya satuan, timnya dilewati")
@@ -35,8 +43,12 @@ class Command(BaseCommand):
                         f" (Ketua Tim {ketua.user.username})"
                     )
         if not terapkan:
-            self.stdout.write(f"{beda} akun akan dipindah satuannya. Jalankan dengan --terapkan untuk mengubah.")
+            self.stdout.write(f"{beda} akun akan dipindah satuannya, {beda_matra} matranya. Jalankan dengan --terapkan untuk mengubah.")
             return
         with transaction.atomic():
-            diubah = sum(satuan_tim.samakan_tim(k.user) for k in Anggota.objects.filter(depth=1).select_related("user"))
-        self.stdout.write(f"Selesai: {diubah} data (akun dan biodata) dipindah ke satuan Ketua Tim.")
+            semua = list(Anggota.objects.filter(depth=1).select_related("user"))
+            diubah = sum(satuan_tim.samakan_tim(k.user) for k in semua)
+            matra = sum(satuan_tim.samakan_matra_tim(k) for k in semua)
+        self.stdout.write(
+            f"Selesai: {diubah} data (akun dan biodata) dipindah ke satuan Ketua Tim, {matra} akun ke matranya."
+        )

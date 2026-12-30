@@ -430,6 +430,11 @@ class DashboardViewTests(TestCase):
     def setUp(self):
         self.user = akun("teknisi1", "admin")
 
+    def _beri_matra(self):
+        """An Admin sees everything of their matra (what has none counts for the first)."""
+        self.user.publik.matra = "darat"
+        self.user.publik.save()
+
     def test_dashboard_redirects_when_not_authenticated(self):
         response = self.client.get(reverse("accounts:dashboard"))
         self.assertRedirects(
@@ -464,6 +469,7 @@ class DashboardViewTests(TestCase):
         self.assertContains(response, "Belum ada kegiatan.")
 
     def test_dashboard_feed_lists_latest_activities(self):
+        self._beri_matra()
         from datetime import date, timedelta
         from fleet.models import Jadwal, Servis
         truk = Vehicle.objects.create(nopol="B 1 TRK", merek="Hino")
@@ -489,6 +495,7 @@ class DashboardViewTests(TestCase):
         self.assertEqual(response.context["perbaikan_30_hari"], 1)
 
     def test_dashboard_shows_real_fleet_summary_counts(self):
+        self._beri_matra()
         Vehicle.objects.create(
             nopol="B 9021 XY", jenis=Vehicle.Jenis.TRUK, merek="Hino Dutro",
             tahun=2019, status=Vehicle.Status.SIAP_PAKAI,
