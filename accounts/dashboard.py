@@ -557,33 +557,20 @@ def konteks(users=None, halaman_kegiatan=1):
         .filter(status=Jadwal.Status.TERJADWAL).select_related("vehicle")
     )
 
-    def pemeriksaan(cfgs):
-        return sum(
-            _milik(cfg.pemeriksaan_model.objects.all(), "pemeriksa__akun", users)
-            .filter(dibuat_pada__gte=sebulan).count() for cfg in cfgs
-        )
-
-    def perbaikan(cfgs):
-        return sum(
-            _milik(cfg.perbaikan_model.objects.all(), "teknisi__akun", users)
-            .filter(dibuat_pada__gte=sebulan).count() for cfg in cfgs
-        )
-
-    kendaraan_cfgs = [cfg for kode, cfg in golongan.GOLONGAN.items() if kode in KENDARAAN_KODE]
-    non_kendaraan_cfgs = [cfg for kode, cfg in golongan.GOLONGAN.items() if kode in NON_KENDARAAN_KODE]
-
     return {
         "fleet_summary": _fleet_summary_group(list(Vehicle.GroupKendaraan.values), users),
         "fleet_summary_kendaraan": _fleet_summary_group(KENDARAAN_KODE, users),
         "fleet_summary_non_kendaraan": _fleet_summary_group(NON_KENDARAAN_KODE, users),
         "berlangsung_kendaraan": _berlangsung(KENDARAAN_KODE, users),
         "berlangsung_non_kendaraan": _berlangsung(NON_KENDARAAN_KODE, users),
-        "pemeriksaan_30_hari": pemeriksaan(golongan.GOLONGAN.values()),
-        "pemeriksaan_30_hari_kendaraan": pemeriksaan(kendaraan_cfgs),
-        "pemeriksaan_30_hari_non_kendaraan": pemeriksaan(non_kendaraan_cfgs),
-        "perbaikan_30_hari": perbaikan(golongan.GOLONGAN.values()),
-        "perbaikan_30_hari_kendaraan": perbaikan(kendaraan_cfgs),
-        "perbaikan_30_hari_non_kendaraan": perbaikan(non_kendaraan_cfgs),
+        "pemeriksaan_30_hari": sum(
+            _milik(cfg.pemeriksaan_model.objects.all(), "pemeriksa__akun", users)
+            .filter(dibuat_pada__gte=sebulan).count() for cfg in golongan.GOLONGAN.values()
+        ),
+        "perbaikan_30_hari": sum(
+            _milik(cfg.perbaikan_model.objects.all(), "teknisi__akun", users)
+            .filter(dibuat_pada__gte=sebulan).count() for cfg in golongan.GOLONGAN.values()
+        ),
         "jadwal_mendatang": list(jadwal_aktif.filter(tanggal__gte=hari_ini).order_by("tanggal", "id")[:5]),
         "jadwal_terlambat": list(jadwal_aktif.filter(tanggal__lt=hari_ini).order_by("tanggal", "id")[:5]),
         "jadwal_terlambat_kendaraan": list(

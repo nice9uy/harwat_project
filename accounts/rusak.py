@@ -13,7 +13,6 @@ from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import urlencode
 
-from fleet.images import compress_photo
 from fleet.models import Vehicle
 
 from . import golongan
@@ -48,8 +47,6 @@ def rusak_view(request):
             errors.append("Isi alasan / keterangan kerusakan.")
         fotos = clean_foto(request.FILES, "rusak_foto", "kerusakan", errors)
         if not errors:
-            # Shrunk before the transaction, as on Form Pemeriksaan.
-            fotos = [compress_photo(f) for f in fotos]
             with transaction.atomic():
                 # The row lock makes a second send wait for the first and see it.
                 Vehicle.objects.select_for_update().filter(pk=vehicle.pk).first()

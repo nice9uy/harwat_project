@@ -1,7 +1,7 @@
 from django import forms
 from django.db import transaction
 
-from .images import compress_photo
+from .images import foto_bersih
 from .models import Vehicle, VehiclePhoto
 
 MIN_FOTO = 4
@@ -41,15 +41,6 @@ class MultipleImageField(forms.ImageField):
             return []
         files = data if isinstance(data, (list, tuple)) else [data]
         return [super(MultipleImageField, self).clean(f, initial) for f in files]
-
-
-def _kecilkan(upload):
-    """compress_photo(), or a form error for a photo cut short on its way
-    (Django's ImageField only looks at the start of the file)."""
-    try:
-        return compress_photo(upload)
-    except (OSError, SyntaxError, ValueError):  # what Pillow raises on broken files
-        raise forms.ValidationError(f"Foto {upload.name} rusak atau tidak bisa dibaca. Pilih foto lain.") from None
 
 
 class VehicleForm(forms.ModelForm):
@@ -158,7 +149,7 @@ class VehicleForm(forms.ModelForm):
             raise forms.ValidationError(f"Unggah minimal {MIN_FOTO} foto kendaraan (baru {len(files)}).")
         if len(files) > MAKS_FOTO:
             raise forms.ValidationError(f"Foto kendaraan maksimal {MAKS_FOTO} (terkirim {len(files)}).")
-        return [_kecilkan(f) for f in files]
+        return [foto_bersih(f) for f in files]
 
     def clean(self):
         cleaned = super().clean()
@@ -169,7 +160,7 @@ class VehicleForm(forms.ModelForm):
                 f = self.files.get(f"foto_{i}")
                 if f:
                     try:
-                        self._foto_per_sisi[i] = _kecilkan(forms.ImageField().clean(f))
+                        self._foto_per_sisi[i] = foto_bersih(forms.ImageField().clean(f))
                     except forms.ValidationError as e:
                         self.add_error("foto", f"Foto {label}: {e.messages[0]}")
             # A side without a photo yet can't be left empty.

@@ -9,8 +9,6 @@ from django.db import IntegrityError, transaction
 from django.shortcuts import render
 from django.views.decorators.http import require_http_methods
 
-from fleet.images import compress_photo
-
 from . import roles
 from .forms import BiodataForm, DaftarKetuaForm, simpan_matra, simpan_satuan, terapkan_keanggotaan
 from .models import Satuan, VpnPeer
@@ -65,7 +63,6 @@ def daftar_form(request):
                     simpan_satuan(user, biodata.cleaned_data["satuan"])
                     laporan = biodata.save(commit=False)
                     laporan.akun = user
-                    laporan.foto = compress_photo(request.FILES["daftar-foto"])
                     laporan.save()
                     from .vpn_utils import generate_keypair
                     priv, pub = generate_keypair()

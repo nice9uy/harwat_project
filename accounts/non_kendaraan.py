@@ -7,7 +7,7 @@ from django.http import HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
-from fleet.images import compress_photo
+from fleet.images import foto_bersih
 from fleet.models import NonKendaraan
 
 from .forms import FILE_INPUT_CLASSES, TEXT_INPUT_CLASSES
@@ -50,14 +50,8 @@ class NonKendaraanForm(forms.ModelForm):
         if "jumlah" in self.fields:
             self.fields["jumlah"].widget.attrs["min"] = 0
 
-    def save(self, commit=True):
-        barang = super().save(commit=False)
-        # A newly picked photo is shrunk like every other upload.
-        if self.files.get("foto"):
-            barang.foto = compress_photo(self.files["foto"])
-        if commit:
-            barang.save()
-        return barang
+    def clean_foto(self):
+        return foto_bersih(self.cleaned_data["foto"])
 
 
 def _group(request):

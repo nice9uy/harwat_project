@@ -18,7 +18,6 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.views.decorators.http import require_POST, require_http_methods
 
-from fleet.images import compress_photo
 from fleet.models import Vehicle
 
 from . import batas_login, dashboard, golongan, km_jadwal, pemeriksaan, pimpinan_tim, roles, status
@@ -294,10 +293,6 @@ def info_profile_edit_view(request):
         if form.is_valid():
             obj = form.save(commit=False)
             obj.akun = user
-            if request.FILES.get("foto"):
-                obj.foto = compress_photo(request.FILES["foto"])
-            elif laporan and laporan.foto:
-                obj.foto = laporan.foto
             obj.save()
             response = HttpResponse(status=204)
             response["HX-Redirect"] = reverse("accounts:info_profile")
@@ -607,15 +602,11 @@ def laporan_view(request):
         pemeriksaan_form = golongan_cfg.form(request.POST, request.FILES)
 
         if captcha_ok and laporan_user and pemeriksaan_form.is_valid():
-            # Photos are shrunk before the transaction: up to four per part
-            # would otherwise hold the database lock (SQLite) or a pooled
-            # connection (PgBouncer) for as long as the encoding takes.
+            # is_valid() has shrunk the photos, before the transaction: up to
+            # four per part would otherwise hold the database lock (SQLite) or a
+            # pooled connection (PgBouncer) for as long as the encoding takes.
             hasil = pemeriksaan_form.save(commit=False)
             hasil.pemeriksa = laporan_user
-            items = [
-                {**item, "fotos": [compress_photo(f) for f in item["fotos"]]}
-                for item in pemeriksaan_form.cleaned_items
-            ]
             with transaction.atomic():
                 # Simpan sent twice (both read the captcha before either
                 # saved) must not record the inspection twice: the vehicle's
@@ -627,7 +618,7 @@ def laporan_view(request):
                 ).exists()
                 if not ganda:
                     hasil.save()
-                    for item in items:
+                    for item in pemeriksaan_form.cleaned_items:
                         fotos = item.pop("fotos")
                         golongan_cfg.item_model.objects.create(
                             pemeriksaan=hasil, **golongan_cfg.item_model.kolom_foto(fotos), **item,
@@ -954,9 +945,6 @@ def perbaikan_view(request):
                 request.POST, request.FILES, _perlu_perbaikan(vehicle, terakhir), pemeriksaan.KONDISI_PERBAIKAN, cfg.pakai_jumlah,
             )
         if laporan_user and not errors:
-            # Shrunk before the transaction, as on Form Pemeriksaan.
-            for entry in entries:
-                entry["fotos"] = [compress_photo(f) for f in entry["fotos"]]
             with transaction.atomic():
                 # Simpan sent twice (a second click while the photos upload)
                 # must not record the same repair twice. The vehicle's row

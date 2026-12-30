@@ -1,7 +1,9 @@
 import io
 from pathlib import Path
 
+from django.core.exceptions import ValidationError
 from django.core.files.base import ContentFile
+from django.core.files.uploadedfile import UploadedFile
 from PIL import Image, ImageOps
 
 MAX_SIDE = 1600
@@ -32,3 +34,15 @@ def compress_photo(upload):
     # A short name: phone and download file names can run past the 100
     # characters a photo column holds.
     return ContentFile(out.getvalue(), name=f"{Path(upload.name).stem[:NAMA_MAKS]}.jpg")
+
+
+def foto_bersih(foto):
+    """For a form's clean step: a newly uploaded photo shrunk, or a form error
+    when it was cut short on its way (Django's ImageField only looks at the
+    start of the file). Anything else (the stored photo, none) stays as it is."""
+    if not isinstance(foto, UploadedFile):
+        return foto
+    try:
+        return compress_photo(foto)
+    except (OSError, SyntaxError, ValueError):  # what Pillow raises on broken files
+        raise ValidationError(f"Foto {foto.name} rusak atau tidak bisa dibaca. Pilih foto lain.") from None

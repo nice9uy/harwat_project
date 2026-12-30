@@ -4,7 +4,7 @@ from django.contrib.auth.models import Group, User
 from django.contrib.auth.validators import UnicodeUsernameValidator as UsernameValidator
 from django.db import transaction
 
-from fleet.images import compress_photo
+from fleet.images import foto_bersih
 from fleet.models import Vehicle
 
 from . import pemeriksaan as checklist
@@ -531,6 +531,9 @@ class BiodataForm(forms.ModelForm):
     def clean_jabatan(self):
         return self._clean_kapital("jabatan")
 
+    def clean_foto(self):
+        return foto_bersih(self.cleaned_data["foto"])
+
     @property
     def satuan_opsi(self):
         """Satuan choices for the autocomplete field."""
@@ -556,7 +559,7 @@ class LaporanForm(BiodataForm):
 
 def clean_foto(files, nama, label, errors):
     """The photos posted under ``nama`` (several inputs share it): at most
-    MAKS_FOTO valid images. Problems go to ``errors`` using ``label``."""
+    MAKS_FOTO valid images, shrunk. Problems go to ``errors`` using ``label``."""
     daftar = [f for f in files.getlist(nama) if f]
     if len(daftar) > MAKS_FOTO:
         errors.append(f"Foto {label} maksimal {MAKS_FOTO} (terkirim {len(daftar)}).")
@@ -564,7 +567,7 @@ def clean_foto(files, nama, label, errors):
     bersih = []
     for f in daftar:
         try:
-            bersih.append(forms.ImageField().clean(f))
+            bersih.append(foto_bersih(forms.ImageField().clean(f)))
         except forms.ValidationError:
             errors.append(f"Foto {label} bukan gambar yang valid.")
     return bersih
@@ -624,6 +627,9 @@ class _ChecklistForm(forms.ModelForm):
         self.fields["vehicle"].error_messages["required"] = "Scan QR Code kendaraan terlebih dahulu."
         self.cleaned_items = []
 
+    def clean_foto_km(self):
+        return foto_bersih(self.cleaned_data["foto_km"])
+
     def clean(self):
         cleaned = super().clean()
         kondisi_valid = {kode for kode, _ in self.kondisi}
@@ -673,30 +679,12 @@ class PemeriksaanGolonganBForm(_ChecklistForm):
             *PemeriksaanGolonganB.BAN_FIELDS, "kesimpulan", "keterangan",
         ]
 
-    def save(self, commit=True):
-        hasil = super().save(commit=False)
-        # The odometer photo is shrunk like every other upload.
-        if self.files.get("foto_km"):
-            hasil.foto_km = compress_photo(self.files["foto_km"])
-        if commit:
-            hasil.save()
-        return hasil
-
 
 class PemeriksaanBermotorForm(_ChecklistForm):
     golongan = Vehicle.GroupKendaraan.KENDARAAN_BERMOTOR
     alat = checklist.KOMPONEN_BERMOTOR_BERNOMOR
     kondisi = checklist.KONDISI_BERMOTOR
     pakai_jumlah = False
-
-    def save(self, commit=True):
-        hasil = super().save(commit=False)
-        # The odometer photo is shrunk like every other upload.
-        if self.files.get("foto_km"):
-            hasil.foto_km = compress_photo(self.files["foto_km"])
-        if commit:
-            hasil.save()
-        return hasil
 
     class Meta:
         model = PemeriksaanBermotor
@@ -719,15 +707,6 @@ class PemeriksaanDieselForm(_ChecklistForm):
             "vehicle", "km_mil", "foto_km", "km_berfungsi", "jam_mesin", "jam_mesin_berfungsi",
             "buku_pemeliharaan", "kondisi_ranmor", "macam_pemeriksaan", "kesimpulan", "keterangan",
         ]
-
-    def save(self, commit=True):
-        hasil = super().save(commit=False)
-        # The odometer photo is shrunk like every other upload.
-        if self.files.get("foto_km"):
-            hasil.foto_km = compress_photo(self.files["foto_km"])
-        if commit:
-            hasil.save()
-        return hasil
 
     def clean_item_extra(self, prefix, label, errors):
         """Sat, Jumlah Riil and Jumlah Nyata columns of the diesel form."""

@@ -4,6 +4,7 @@ while people work, photos replaced by an unreadable one, API password guessing.
 The other user's write is made in the middle of the request (the form's
 is_valid(), a helper) with a patch, so the overlap happens every time."""
 import io
+import re
 import tempfile
 import threading
 import unittest
@@ -43,7 +44,7 @@ from accounts.models import (
     VpnPeer,
 )
 from fleet.forms import VehicleForm
-from fleet.models import Vehicle, VehiclePhoto
+from fleet.models import NonKendaraan, Vehicle, VehiclePhoto
 
 PENUH = 2147483647  # the most a PositiveIntegerField holds on PostgreSQL
 
@@ -430,6 +431,129 @@ class BackupSambilBekerjaTests(_Data, TransactionTestCase):
             self.assertEqual(KendaraanRusak.objects.count(), 1)
             backup.pulihkan(berkas)
         self.assertEqual((KendaraanRusak.objects.count(), Laporan.objects.count()), (0, 1))
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class FotoTerpotongTests(_Data, TestCase):
+    """A photo cut short on its way gets a message on every form, not a 500."""
+
+    def setUp(self):
+        self._siapkan()
+        self.lap = Laporan.objects.create(
+            akun=self.root, nip="1", nama="ROOT", pangkat="P", jabatan="J", satuan=self.satuan, foto="lama.jpg",
+        )
+        self.vehicle = Vehicle.objects.create(nopol="R 1 UJI", merek="MAUNG", group_kendaraan="rantis")
+
+    def _periksa(self, **foto):
+        session = self.client.session
+        session["laporan_captcha"] = "ABC234"
+        session.save()
+        data = {
+            "vehicle": str(self.vehicle.uuid), "captcha": "ABC234", "macam_pemeriksaan": "tehnis",
+            "kesimpulan": "siap_pakai", "km_berfungsi": "ya", "jam_mesin_berfungsi": "ya",
+            "buku_pemeliharaan": "ada", "kondisi_ranmor": "jalan", "km_mil": "10", "jam_mesin": "5",
+        }
+        for nomor, _ in golongan.GOLONGAN["rantis"].form.alat:
+            data[f"alat_{nomor}_kondisi"] = "B"
+        return self.client.post(reverse("accounts:pemeriksaan"), {**data, **foto})
+
+    def test_inspection(self):
+        nomor = golongan.GOLONGAN["rantis"].form.alat[0][0]
+        for nama, pesan in ((f"alat_{nomor}_foto", "bukan gambar yang valid"), ("foto_km", "tidak bisa dibaca")):
+            self.assertContains(self._periksa(**{nama: _jpg(terpotong=True)}), pesan, msg_prefix=nama)
+            self.assertFalse(PemeriksaanRantis.objects.exists(), nama)
+        response = self._periksa(**{f"alat_{nomor}_foto": _jpg(), "foto_km": _jpg()})
+        self.assertEqual(response.status_code, 302)
+        hasil = PemeriksaanRantis.objects.get()
+        item = PemeriksaanRantisItem.objects.get(pemeriksaan=hasil, nomor=nomor)
+        self.assertTrue(default_storage.exists(hasil.foto_km.name))
+        self.assertTrue(default_storage.exists(item.foto.name))
+
+    def test_every_group_checks_the_odometer_photo(self):
+        for kode, cfg in golongan.GOLONGAN.items():
+            if "foto_km" in cfg.form.base_fields:
+                form = cfg.form({}, MultiValueDict({"foto_km": [_jpg(terpotong=True)]}))
+                self.assertIn("tidak bisa dibaca", str(form.errors.get("foto_km")), kode)
+
+    def test_repair(self):
+        hasil = PemeriksaanRantis.objects.create(vehicle=self.vehicle, pemeriksa=self.lap)
+        item = PemeriksaanRantisItem.objects.create(pemeriksaan=hasil, nomor=1, nama_alat="Aki", kondisi="RB")
+        awal = f"perbaikan_{item.pk}_"
+
+        def kirim(foto):
+            return self.client.post(reverse("accounts:perbaikan"), {
+                "vehicle": str(self.vehicle.uuid), awal + "aktif": "1", awal + "kondisi": "B", awal + "foto": foto,
+            })
+        self.assertContains(kirim(_jpg(terpotong=True)), "bukan gambar yang valid")
+        self.assertFalse(PerbaikanRantis.objects.exists())
+        self.assertEqual(kirim(_jpg()).status_code, 302)
+        self.assertTrue(default_storage.exists(PerbaikanRantis.objects.get().foto.name))
+
+    def test_rusak(self):
+        def kirim(foto):
+            return self.client.post(reverse("accounts:rusak"), {
+                "vehicle": str(self.vehicle.uuid), "alasan": "Patah", "rusak_foto": foto,
+            })
+        self.assertContains(kirim(_jpg(terpotong=True)), "bukan gambar yang valid")
+        self.assertFalse(KendaraanRusak.objects.exists())
+        self.assertEqual(kirim(_jpg()).status_code, 302)
+        self.assertTrue(default_storage.exists(KendaraanRusak.objects.get().foto.name))
+
+    def test_info_profil(self):
+        def kirim(**foto):
+            response = self.client.post(reverse("accounts:info_profile_edit"), {
+                "tipe_identitas": "TNI", "nip": "1", "nama": "BARU", "pangkat": "P", "jabatan": "J",
+                "satuan": self.satuan.pk, **foto,
+            })
+            self.lap.refresh_from_db()
+            return response
+        self.assertContains(kirim(foto=_jpg(terpotong=True)), "tidak bisa dibaca")
+        self.assertEqual((self.lap.nama, self.lap.foto.name), ("ROOT", "lama.jpg"))
+        # No photo picked: the stored one stays.
+        self.assertEqual(kirim().status_code, 204)
+        self.assertEqual((self.lap.nama, self.lap.foto.name), ("BARU", "lama.jpg"))
+        self.assertEqual(kirim(foto=_jpg()).status_code, 204)
+        self.assertTrue(default_storage.exists(self.lap.foto.name))
+
+    def test_daftar(self):
+        self.client.logout()
+
+        def kirim(foto):
+            return self.client.post(reverse("accounts:daftar_form") + "?matra=darat", {
+                "daftar-username": "calon", "daftar-password1": "rahasia-1", "daftar-tipe_identitas": "TNI",
+                "daftar-nip": "123", "daftar-nama": "CALON", "daftar-pangkat": "P", "daftar-jabatan": "J",
+                "daftar-satuan": self.satuan.pk, "daftar-foto": foto,
+            })
+        self.assertContains(kirim(_jpg(terpotong=True)), "tidak bisa dibaca")
+        self.assertFalse(User.objects.filter(username="calon").exists())
+        kirim(_jpg())
+        self.assertTrue(default_storage.exists(Laporan.objects.get(akun__username="calon").foto.name))
+
+    def test_non_kendaraan(self):
+        def kirim(url, **foto):
+            return self.client.post(url, {"nama_barang": "Tenda", "merek": "M", "no_seri": "1", **foto})
+        tambah = reverse("accounts:non_kendaraan_create") + "?group=tenda"
+        self.assertContains(kirim(tambah, foto=_jpg(terpotong=True)), "tidak bisa dibaca")
+        self.assertFalse(NonKendaraan.objects.exists())
+        self.assertEqual(kirim(tambah, foto=_jpg()).status_code, 302)
+        barang = NonKendaraan.objects.get()
+        self.assertTrue(default_storage.exists(barang.foto.name))
+        # Edited without picking a photo: the stored one stays.
+        kirim(reverse("accounts:non_kendaraan_update", args=[barang.uuid]))
+        self.assertEqual(NonKendaraan.objects.get().foto.name, barang.foto.name)
+
+
+class DashboardTests(_Data, TestCase):
+    def test_nothing_is_counted_twice(self):
+        self._siapkan()
+        for nama in ("dashboard", "dashboard_partial"):
+            with CaptureQueriesContext(connection) as ctx:
+                self.assertEqual(self.client.get(reverse(f"accounts:{nama}")).status_code, 200)
+            sql = [q["sql"] for q in ctx.captured_queries if "COUNT(" in q["sql"] and "dibuat_pada" in q["sql"]]
+            # The 30 days start at "now": a moment later in each query.
+            sql = [re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d:[\d.]+", "T", q) for q in sql]
+            self.assertTrue(sql, nama)
+            self.assertEqual(len(sql), len(set(sql)), nama)
 
 
 class LoginApiTests(TransactionTestCase):
