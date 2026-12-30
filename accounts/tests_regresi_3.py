@@ -17,6 +17,7 @@ from django.core.files.storage import default_storage
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management.base import CommandError
 from django.db import connection, connections
+from django.db.models import CASCADE
 from django.test import TestCase, TransactionTestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
@@ -554,6 +555,49 @@ class DashboardTests(_Data, TestCase):
             sql = [re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d:[\d.]+", "T", q) for q in sql]
             self.assertTrue(sql, nama)
             self.assertEqual(len(sql), len(set(sql)), nama)
+
+
+class BiodataTests(_Data, TestCase):
+    def setUp(self):
+        self._siapkan()
+        self.tim = self._anggota("tim1", "tim_pemeriksaan")
+        self.vehicle = Vehicle.objects.create(nopol="R 1 UJI", merek="MAUNG", group_kendaraan="rantis")
+
+    def _hapus(self, lap):
+        return self.client.post(reverse("admin:accounts_laporan_delete", args=[lap.pk]), {"post": "yes"})
+
+    def test_deleting_biodata_never_takes_work_along(self):
+        hasil = PemeriksaanRantis.objects.create(vehicle=self.vehicle, pemeriksa=self.tim.lap)
+        item = PemeriksaanRantisItem.objects.create(pemeriksaan=hasil, nomor=1, nama_alat="Aki", kondisi="RB")
+        perbaikan = self._anggota("tim2", "tim_perbaikan").lap
+        PerbaikanRantis.objects.create(teknisi=perbaikan, item=item, kondisi="B")
+        rusak = self._anggota("tim3", "tim_tidak_layak").lap
+        KendaraanRusak.objects.create(vehicle=self.vehicle, pelapor=rusak, alasan="x")
+        for lap in (self.tim.lap, perbaikan, rusak):
+            self._hapus(lap)
+            self.assertTrue(Laporan.objects.filter(pk=lap.pk).exists(), lap)
+        self.assertEqual(
+            [m.objects.count() for m in (PemeriksaanRantis, PerbaikanRantis, KendaraanRusak)], [1, 1, 1],
+        )
+
+    def test_no_table_is_deleted_along_with_biodata(self):
+        self.assertEqual([r.related_model.__name__ for r in Laporan._meta.related_objects if r.on_delete is CASCADE], [])
+
+    def test_biodata_without_work_can_be_deleted(self):
+        self.assertEqual(self._hapus(self.tim.lap).status_code, 302)
+        self.assertFalse(Laporan.objects.filter(pk=self.tim.lap.pk).exists())
+
+    def test_the_newest_of_two_biodata_is_shown(self):
+        # The newest has the lower pk: reading them unordered ends on the other.
+        Laporan.objects.filter(pk=self.tim.lap.pk).update(nama="NAMA BARU", nip="999")
+        lama = Laporan.objects.create(
+            akun=self.tim, nip="111", nama="NAMA LAMA", pangkat="P", jabatan="J", satuan=self.satuan, foto="x.jpg",
+        )
+        Laporan.objects.filter(pk=lama.pk).update(dibuat_pada="2020-01-01T00:00Z")
+        for url in (reverse("accounts:anggota_tim"), reverse("accounts:laporan_tim_detail", args=[self.node.uuid])):
+            response = self.client.get(url)
+            self.assertContains(response, "NAMA BARU", msg_prefix=url)
+            self.assertNotContains(response, "NAMA LAMA", msg_prefix=url)
 
 
 class LoginApiTests(TransactionTestCase):

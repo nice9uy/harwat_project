@@ -326,7 +326,7 @@ def anggota_tim_view(request):
     all_user_ids = [n.user_id for n in nodes]
     nip_per_akun = {}
     nama_per_akun = {}
-    for akun_id, nip, nama in Laporan.objects.filter(akun__in=all_user_ids).values_list("akun_id", "nip", "nama"):
+    for akun_id, nip, nama in Laporan.objects.filter(akun__in=all_user_ids).order_by("dibuat_pada").values_list("akun_id", "nip", "nama"):
         nip_per_akun[akun_id] = nip
         nama_per_akun[akun_id] = nama
     baris = []

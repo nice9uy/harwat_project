@@ -37,6 +37,9 @@ class FotoMixin:
 
 
 class Laporan(models.Model):
+    """Biodata of who did the work. Whatever points here is PROTECT: deleting a
+    biodata must not take that person's inspections and repairs along."""
+
     class TipeIdentitas(models.TextChoices):
         PNS = "PNS", "PNS"
         TNI = "TNI", "TNI"
@@ -77,7 +80,7 @@ class PemeriksaanGolonganB(models.Model):
     # Public id used in URLs instead of the guessable pk.
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     pemeriksa = models.ForeignKey(
-        Laporan, on_delete=models.CASCADE, related_name="pemeriksaan_golongan_b",
+        Laporan, on_delete=models.PROTECT, related_name="pemeriksaan_golongan_b",
         verbose_name="Biodata Pemeriksa",
     )
     # PROTECT: inspection history must not vanish when a vehicle is deleted.
@@ -198,7 +201,7 @@ class PerbaikanGolonganB(FotoMixin, models.Model):
     # Public id used in URLs instead of the guessable pk.
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     teknisi = models.ForeignKey(
-        Laporan, on_delete=models.CASCADE, related_name="perbaikan_golongan_b",
+        Laporan, on_delete=models.PROTECT, related_name="perbaikan_golongan_b",
         verbose_name="Biodata Teknisi",
     )
     item = models.ForeignKey(
@@ -232,7 +235,7 @@ class PemeriksaanBermotor(models.Model):
     # Public id used in URLs instead of the guessable pk.
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     pemeriksa = models.ForeignKey(
-        Laporan, on_delete=models.CASCADE, related_name="pemeriksaan_bermotor",
+        Laporan, on_delete=models.PROTECT, related_name="pemeriksaan_bermotor",
         verbose_name="Biodata Pemeriksa",
     )
     vehicle = models.ForeignKey(
@@ -335,7 +338,7 @@ class PerbaikanBermotor(FotoMixin, models.Model):
     # Public id used in URLs instead of the guessable pk.
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     teknisi = models.ForeignKey(
-        Laporan, on_delete=models.CASCADE, related_name="perbaikan_bermotor",
+        Laporan, on_delete=models.PROTECT, related_name="perbaikan_bermotor",
         verbose_name="Biodata Teknisi",
     )
     item = models.ForeignKey(
@@ -409,7 +412,7 @@ class PemeriksaanDiesel(models.Model):
     # Public id used in URLs instead of the guessable pk.
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     pemeriksa = models.ForeignKey(
-        Laporan, on_delete=models.CASCADE, related_name="pemeriksaan_diesel",
+        Laporan, on_delete=models.PROTECT, related_name="pemeriksaan_diesel",
         verbose_name="Biodata Pemeriksa",
     )
     vehicle = models.ForeignKey(
@@ -487,7 +490,7 @@ class PerbaikanDiesel(FotoMixin, models.Model):
     # Public id used in URLs instead of the guessable pk.
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     teknisi = models.ForeignKey(
-        Laporan, on_delete=models.CASCADE, related_name="perbaikan_diesel",
+        Laporan, on_delete=models.PROTECT, related_name="perbaikan_diesel",
         verbose_name="Biodata Teknisi",
     )
     item = models.ForeignKey(
@@ -520,7 +523,7 @@ class PemeriksaanJeepDiesel(models.Model):
     # Public id used in URLs instead of the guessable pk.
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     pemeriksa = models.ForeignKey(
-        Laporan, on_delete=models.CASCADE, related_name="pemeriksaan_jeep_diesel",
+        Laporan, on_delete=models.PROTECT, related_name="pemeriksaan_jeep_diesel",
         verbose_name="Biodata Pemeriksa",
     )
     vehicle = models.ForeignKey(
@@ -598,7 +601,7 @@ class PerbaikanJeepDiesel(FotoMixin, models.Model):
     # Public id used in URLs instead of the guessable pk.
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     teknisi = models.ForeignKey(
-        Laporan, on_delete=models.CASCADE, related_name="perbaikan_jeep_diesel",
+        Laporan, on_delete=models.PROTECT, related_name="perbaikan_jeep_diesel",
         verbose_name="Biodata Teknisi",
     )
     item = models.ForeignKey(
@@ -631,7 +634,7 @@ class PemeriksaanRantis(models.Model):
     # Public id used in URLs instead of the guessable pk.
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     pemeriksa = models.ForeignKey(
-        Laporan, on_delete=models.CASCADE, related_name="pemeriksaan_rantis",
+        Laporan, on_delete=models.PROTECT, related_name="pemeriksaan_rantis",
         verbose_name="Biodata Pemeriksa",
     )
     vehicle = models.ForeignKey(
@@ -709,7 +712,7 @@ class PerbaikanRantis(FotoMixin, models.Model):
     # Public id used in URLs instead of the guessable pk.
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     teknisi = models.ForeignKey(
-        Laporan, on_delete=models.CASCADE, related_name="perbaikan_rantis",
+        Laporan, on_delete=models.PROTECT, related_name="perbaikan_rantis",
         verbose_name="Biodata Teknisi",
     )
     item = models.ForeignKey(
@@ -741,7 +744,7 @@ class PemeriksaanRansus(models.Model):
     # Public id used in URLs instead of the guessable pk.
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     pemeriksa = models.ForeignKey(
-        Laporan, on_delete=models.CASCADE, related_name="pemeriksaan_ransus",
+        Laporan, on_delete=models.PROTECT, related_name="pemeriksaan_ransus",
         verbose_name="Biodata Pemeriksa",
     )
     vehicle = models.ForeignKey(
@@ -819,7 +822,7 @@ class PerbaikanRansus(FotoMixin, models.Model):
     # Public id used in URLs instead of the guessable pk.
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     teknisi = models.ForeignKey(
-        Laporan, on_delete=models.CASCADE, related_name="perbaikan_ransus",
+        Laporan, on_delete=models.PROTECT, related_name="perbaikan_ransus",
         verbose_name="Biodata Teknisi",
     )
     item = models.ForeignKey(
@@ -855,7 +858,7 @@ class KendaraanRusak(FotoMixin, models.Model):
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     vehicle = models.ForeignKey("fleet.Vehicle", on_delete=models.CASCADE, related_name="rusak", verbose_name="Kendaraan")
     pelapor = models.ForeignKey(
-        Laporan, on_delete=models.CASCADE, related_name="kendaraan_rusak", verbose_name="Biodata Pelapor",
+        Laporan, on_delete=models.PROTECT, related_name="kendaraan_rusak", verbose_name="Biodata Pelapor",
     )
     alasan = models.TextField(verbose_name="Alasan / Keterangan Kerusakan")
     foto = models.ImageField(upload_to="rusak/", blank=True, max_length=255)

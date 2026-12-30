@@ -162,7 +162,7 @@ def konteks_tim(request, uid):
     tipe_per_akun = {}
     pangkat_per_akun = {}
     jabatan_per_akun = {}
-    for akun_id, nip, nama, tipe, pangkat, jabatan in Laporan.objects.filter(akun__in=list(urutan)).values_list(
+    for akun_id, nip, nama, tipe, pangkat, jabatan in Laporan.objects.filter(akun__in=list(urutan)).order_by("dibuat_pada").values_list(
         "akun_id", "nip", "nama", "tipe_identitas", "pangkat", "jabatan",
     ):
         nip_per_akun[akun_id] = nip
