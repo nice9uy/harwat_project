@@ -256,6 +256,24 @@ class KomponenTests(_Data):
         self.assertEqual(analisis.komponen(None, golongan_kode="bermotor")["komponen"], [])
 
 
+    def test_a_vehicle_counts_once_whatever_its_forms_or_the_spelling(self):
+        """Inspected on two groups' forms, with the part written two ways: still one vehicle."""
+        from accounts.models import PemeriksaanDiesel, PemeriksaanDieselItem
+
+        a = self._kendaraan("B 1 AA", merek="Hino")
+        self._periksa(a, _waktu(2026, 11, 1), "perlu_perbaikan", Radiator="RR")
+        lama = PemeriksaanDiesel.objects.create(
+            pemeriksa=self.orang_a, vehicle=a, km_berfungsi="ya", jam_mesin_berfungsi="ya",
+            buku_pemeliharaan="ada", kondisi_ranmor="jalan", macam_pemeriksaan="tehnis",
+        )
+        PemeriksaanDieselItem.objects.create(
+            pemeriksaan=lama, nomor=1, nama_alat="radiator ", satuan="bh", jumlah_riil=1, jumlah_nyata=1, kondisi="RB",
+        )
+        hasil = analisis.komponen(None)
+        self.assertEqual([(k["kendaraan"], k["temuan"], k["rb"], k["rr"]) for k in hasil["komponen"]], [(1, 2, 1, 1)])
+        self.assertEqual([(m["kendaraan_rusak"], m["temuan"], m["persen"]) for m in hasil["merek"]], [(1, 2, 100.0)])
+
+
 class MenuAnalisisTests(_Data):
     def setUp(self):
         super().setUp()
@@ -290,6 +308,15 @@ class MenuAnalisisTests(_Data):
         respon = self.client.get(self.url, {"tab": "komponen", "unduh": "excel"})
         self.assertEqual(respon["Content-Type"], "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
         self.assertIn("komponen-sering-rusak", respon["Content-Disposition"])
+
+    def test_excel_says_which_merk_it_was_narrowed_to(self):
+        from io import BytesIO
+
+        from openpyxl import load_workbook
+
+        self.client.login(username="root", password="rahasia-123")
+        respon = self.client.get(self.url, {"tab": "komponen", "unduh": "excel", "merek": "Hino"})
+        self.assertIn('Merk/Type "Hino"', load_workbook(BytesIO(respon.content)).active["A2"].value)
 
     def test_query_count_does_not_grow_with_vehicles(self):
         self.client.login(username="root", password="rahasia-123")

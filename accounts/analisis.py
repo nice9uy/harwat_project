@@ -199,22 +199,25 @@ def komponen(users, dari=None, sampai=None, golongan_kode="", satuan=None, merek
             items = items.filter(pemeriksaan__dibuat_pada__date__gte=dari)
         if sampai:
             items = items.filter(pemeriksaan__dibuat_pada__date__lte=sampai)
-        hitung = {
-            "temuan": Count("id"), "kendaraan": Count("pemeriksaan__vehicle", distinct=True),
-            "rb": Count("id", filter=Q(kondisi="RB")), "rr": Count("id", filter=Q(kondisi="RR")),
-        }
-        for baris in items.order_by().values("nama_alat").annotate(**hitung):
-            nama = baris["nama_alat"].strip()
-            k = per_komponen.setdefault(nama.casefold(), {"nama": nama, "kendaraan": 0, "temuan": 0, "rb": 0, "rr": 0})
-            for kolom in ("kendaraan", "temuan", "rb", "rr"):
-                k[kolom] += baris[kolom]
-        for merk, temuan, rusak in (
-            items.order_by().values_list("pemeriksaan__vehicle__merek")
-            .annotate(temuan=Count("id"), rusak=Count("pemeriksaan__vehicle", distinct=True))
+        # The vehicles are gathered as sets: one can be here twice, on the
+        # forms of two groups or with a part written two ways.
+        for nama, vid, merk, rb, rr in (
+            items.order_by().values_list("nama_alat", "pemeriksaan__vehicle", "pemeriksaan__vehicle__merek")
+            .annotate(rb=Count("id", filter=Q(kondisi="RB")), rr=Count("id", filter=Q(kondisi="RR")))
         ):
-            m = per_merek.setdefault(merk.strip().casefold(), {"merek": merk.strip(), "kendaraan_rusak": 0, "temuan": 0, "kendaraan": 0})
-            m["temuan"] += temuan
-            m["kendaraan_rusak"] += rusak
+            nama, merk = nama.strip(), merk.strip()
+            k = per_komponen.setdefault(nama.casefold(), {"nama": nama, "kendaraan": set(), "temuan": 0, "rb": 0, "rr": 0})
+            k["kendaraan"].add(vid)
+            k["temuan"] += rb + rr
+            k["rb"] += rb
+            k["rr"] += rr
+            m = per_merek.setdefault(merk.casefold(), {"merek": merk, "kendaraan_rusak": set(), "temuan": 0, "kendaraan": 0})
+            m["kendaraan_rusak"].add(vid)
+            m["temuan"] += rb + rr
+    for k in per_komponen.values():
+        k["kendaraan"] = len(k["kendaraan"])
+    for m in per_merek.values():
+        m["kendaraan_rusak"] = len(m["kendaraan_rusak"])
 
     daftar = sorted(per_komponen.values(), key=lambda k: (-k["kendaraan"], -k["temuan"], k["nama"].casefold()))
     semua, jalan = sum(k["temuan"] for k in daftar), 0
@@ -290,7 +293,8 @@ def analisis_view(request):
     data = komponen(users, f["dari"], f["sampai"], f["golongan"], f["satuan"], merek)
     if request.GET.get("unduh") == "excel":
         rows = [(k["nama"], k["kendaraan"], k["temuan"], k["rb"], k["rr"], f"{k['persen_kumulatif']}%") for k in data["komponen"]]
-        return laporan._excel("Komponen Sering Rusak", HEADER_KOMPONEN, rows, f, "komponen-sering-rusak.xlsx")
+        keterangan = laporan._keterangan_filter(f) + (f' · Merk/Type "{merek}"' if merek else "")
+        return laporan._excel("Komponen Sering Rusak", HEADER_KOMPONEN, rows, f, "komponen-sering-rusak.xlsx", keterangan)
     teratas = max((k["kendaraan"] for k in data["komponen"]), default=0)
     for k in data["komponen"]:
         k["lebar"] = round(k["kendaraan"] * 100 / teratas) if teratas else 0
