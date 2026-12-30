@@ -40,6 +40,7 @@
                 {% csrf_token %}
                 <label for="berkas-backup" class="text-xs text-slate-500 dark:text-slate-400">Punya file backup?</label>
                 <input type="file" id="berkas-backup" name="berkas" accept=".zip,application/zip" required
+                       @change="$el.setCustomValidity($el.files[0]?.size > {{ unggah_maks|stringformat:'d' }} ? 'File ini lebih besar dari {{ unggah_maks|filesizeformat }}.' : '')"
                        class="max-w-60 text-xs text-slate-600 file:mr-2 file:rounded-md file:border-0 file:bg-slate-200 file:px-2 file:py-1.5 file:text-xs file:font-medium file:text-slate-700 dark:text-slate-300 dark:file:bg-slate-700 dark:file:text-slate-200">
                 <button type="submit" :disabled="sibuk"
                         class="rounded-md border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 disabled:opacity-50 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700">
@@ -48,6 +49,7 @@
             </form>
         </div>
         <p class="mt-2 text-xs text-slate-500 dark:text-slate-400">Pulihkan pada sebuah backup mengembalikan data dan foto ke keadaan saat backup itu dibuat. Keadaan sekarang dicadangkan dulu secara otomatis.</p>
+        <p class="mt-1 text-xs text-slate-500 dark:text-slate-400">File yang diunggah paling besar {{ unggah_maks|filesizeformat }}. Yang lebih besar disalin langsung di server dengan <span class="font-mono">podman cp</span> (lihat README, bagian Backup).</p>
     </div>
 
     <div class="bg-white dark:bg-slate-800 rounded-lg border border-slate-200 dark:border-slate-700 overflow-x-auto">

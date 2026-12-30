@@ -16,9 +16,15 @@
             <li>foto bernama sama diganti dengan yang ada di backup (foto yang lebih baru tidak dihapus).</li>
         </ul>
     </div>
+    {% if tanpa_versi %}
+    <div class="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
+        Backup ini tidak mencatat versi aplikasinya. Bila aplikasi sudah diperbarui sejak backup ini dibuat, sebagian data bisa
+        tidak ikut kembali. Periksa hasilnya setelah selesai.
+    </div>
+    {% endif %}
     <p class="text-xs text-slate-500 dark:text-slate-400">
         Sebelum memulihkan, keadaan sekarang dicadangkan otomatis ke backup baru, sehingga pemulihan ini bisa dibatalkan
-        dengan memulihkan backup itu. Jangan ada yang mengisi form selama proses berjalan; setelah selesai Anda mungkin perlu login ulang.
+        dengan memulihkan backup itu. Selama proses berjalan pengguna lain melihat halaman pemeliharaan; setelah selesai Anda mungkin perlu login ulang.
     </p>
 </div>
 <form method="post" action="{% url 'accounts:backup_pulihkan' nama %}" x-data="{ ketik: '', jalan: false }" @submit="jalan = true"

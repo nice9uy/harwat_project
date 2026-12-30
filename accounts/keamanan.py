@@ -18,15 +18,21 @@ import re
 import time
 from urllib.parse import unquote_plus
 
+from asgiref.sync import sync_to_async
+from django.conf import settings
 from django.db import transaction
 from django.http import HttpResponse
 from django.template.loader import render_to_string
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
+from django_bolt.exceptions import HTTPException
+from django_bolt.middleware import BaseMiddleware
 
 from .batas_login import ip_klien
 
 # How long events are kept, and when an address blocks itself.
 SIMPAN_HARI = 90
+SIMPAN_MAKS = 50_000  # at most this many events: a scanner must not fill the table
 JENDELA_OTOMATIS = datetime.timedelta(minutes=10)
 BATAS_TINGGI = 5  # high-severity events in the window
 BATAS_SEMUA = 30  # any events in the window
@@ -42,11 +48,7 @@ TIDAK_DIBLOKIR_OTOMATIS = {"127.0.0.1", "::1"} | {
 # visitor, so an address in here stands for every visitor at once: it is never
 # blocked (by itself or by hand) and never locks logins for everyone. Its
 # events are still logged.
-JARINGAN_PROXY = [
-    ipaddress.ip_network(j.strip(), strict=False)
-    for j in __import__("os").environ.get("KEAMANAN_JARINGAN_PROXY", "10.88.0.0/16,10.89.0.0/16").split(",")
-    if j.strip()
-]
+JARINGAN_PROXY = [ipaddress.ip_network(j) for j in settings.BOLT_TRUSTED_PROXIES]
 
 
 def alamat_bersama(alamat):
@@ -92,6 +94,8 @@ def periksa(request):
     if cocok:
         return A.Jenis.ALAT_PERETAS, A.Tingkat.TINGGI, f"User agent: {cocok.group(0)}"
     teks = _teks_permintaan(request)
+    if "\x00" in teks:
+        return A.Jenis.PEMINDAIAN, A.Tingkat.TINGGI, "Karakter NUL"
     for pola, jenis in ((POLA_SQL, A.Jenis.SQL_INJECTION), (POLA_XSS, A.Jenis.XSS), (POLA_PEMINDAIAN, A.Jenis.PEMINDAIAN)):
         cocok = pola.search(teks)
         if cocok:
@@ -112,7 +116,8 @@ def catat(request, jenis, tingkat="sedang", detail="", ip=None):
     AktivitasMencurigakan.objects.create(
         ip=alamat, jenis=jenis, tingkat=tingkat, metode=request.method[:10],
         path=request.get_full_path()[:500], user_agent=request.META.get("HTTP_USER_AGENT", "")[:300],
-        user=user if user is not None and user.is_authenticated else None, detail=detail[:300],
+        user=user if user is not None and user.is_authenticated else None,
+        detail=detail.replace("\x00", "")[:300],  # PostgreSQL stores no NUL
     )
     _blokir_bila_berulang(request, alamat)
     _bersihkan_kadang()
@@ -121,8 +126,6 @@ def catat(request, jenis, tingkat="sedang", detail="", ip=None):
 
 
 def _blokir_bila_berulang(request, alamat):
-    from django.conf import settings
-
     from .models import AktivitasMencurigakan, IpBlokir
 
     # Off unless KEAMANAN_BLOKIR_OTOMATIS is on: behind rootless podman every
@@ -158,13 +161,22 @@ def _blokir_bila_berulang(request, alamat):
 _hitung_simpan = 0
 
 
+def bersihkan():
+    """Drop the events older than SIMPAN_HARI, and beyond the newest SIMPAN_MAKS."""
+    from .models import AktivitasMencurigakan
+
+    AktivitasMencurigakan.objects.filter(waktu__lt=timezone.now() - datetime.timedelta(days=SIMPAN_HARI)).delete()
+    tepi = AktivitasMencurigakan.objects.order_by("-id").values_list("id", flat=True)[SIMPAN_MAKS - 1:SIMPAN_MAKS].first()
+    if tepi is not None:
+        AktivitasMencurigakan.objects.filter(id__lt=tepi).delete()
+
+
 def _bersihkan_kadang():
-    """Every 200th event, drop the ones older than SIMPAN_HARI."""
+    """Every 200th event (and once a day: accounts.bersih)."""
     global _hitung_simpan
     _hitung_simpan += 1
     if _hitung_simpan % 200 == 0:
-        from .models import AktivitasMencurigakan
-        AktivitasMencurigakan.objects.filter(waktu__lt=timezone.now() - datetime.timedelta(days=SIMPAN_HARI)).delete()
+        bersihkan()
 
 
 # --- Blacklist, read once per few seconds per process -----------------------
@@ -178,7 +190,6 @@ def _segar_detik(bawaan):
     """How long the blacklist / maintenance state is trusted before it is read
     again (KEAMANAN_SEGAR_DETIK; long in the test run, where a page's query
     count must not depend on when the last read was)."""
-    from django.conf import settings
     return getattr(settings, "KEAMANAN_SEGAR_DETIK", bawaan)
 
 
@@ -251,9 +262,6 @@ async def tolak_bila_diblokir(ip):
     nginx), declared as a parameter, e.g. ``x_real_ip: str | None =
     Header(None, alias="x-real-ip")``; Bolt hands a route only the headers it
     declares, so request.headers would be empty."""
-    from asgiref.sync import sync_to_async
-    from django_bolt.exceptions import HTTPException
-
     if ip and await sync_to_async(diblokir)(ip):
         raise HTTPException(status_code=403, detail="Forbidden")
 
@@ -272,6 +280,10 @@ class KeamananMiddleware:
         temuan = periksa(request)
         if temuan:
             catat(request, *temuan)
+        # No page has a use for a NUL character, and PostgreSQL refuses it
+        # wherever it is searched for or saved.
+        if "\x00" in request.path or "\x00" in unquote_plus(request.META.get("QUERY_STRING", "")):
+            return HttpResponse("Bad Request", status=400, content_type="text/plain")
         return self.get_response(request)
 
 
@@ -309,6 +321,39 @@ def lupakan_pemeliharaan():
     _pemeliharaan = (float("-inf"), -1, None)
     from .realtime import kabarkan
     kabarkan("pemeliharaan")
+
+
+class PenjagaApi(BaseMiddleware):
+    """For the Bolt API routes, which don't pass Django's middleware: what
+    KeamananMiddleware and PemeliharaanMiddleware refuse on the web, a
+    superuser's token included (nothing is changed during maintenance)."""
+
+    async def process_request(self, request):
+        await tolak_bila_diblokir(request.headers.get("x-real-ip"))
+        if await sync_to_async(pemeliharaan)() is not None:
+            raise HTTPException(status_code=503, detail="Maintenance")
+        return await self.get_response(request)
+
+
+# --- API tokens ----------------------------------------------------------------
+
+def klaim_token(user):
+    """What an API token says besides whose it is: a fingerprint of the
+    password it was issued under, so a changed password ends it (as Django
+    does with sessions)."""
+    return {"pw": user.get_session_auth_hash()[:32]}
+
+
+def pemilik_token(klaim):
+    """The active user of a token's (already verified) claims, or None: also
+    when the password was changed since it was issued."""
+    from django.contrib.auth import get_user_model
+
+    klaim = klaim or {}
+    user = get_user_model().objects.filter(pk=klaim.get("sub"), is_active=True).first()
+    if user is None or not constant_time_compare(str(klaim.get("pw", "")), klaim_token(user)["pw"]):
+        return None
+    return user
 
 
 # Still reachable during maintenance: signing in (a superuser must get in),

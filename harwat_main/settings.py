@@ -10,6 +10,7 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
+import ipaddress
 import os
 import sys
 from pathlib import Path
@@ -97,7 +98,6 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
-    'accounts.middleware.VpnAutoLoginMiddleware',
     # The session ended under an open page: the login page, in the whole window.
     'accounts.middleware.SesiHabisMiddleware',
     # Notes each signed-in request: the Server page's count of users online.
@@ -273,6 +273,15 @@ if GARAGE_ENDPOINT:
 # to 4 per inspected part), compressed only after they arrive (fleet.images).
 # Keep client_max_body_size in podman/nginx.conf in step.
 BOLT_MAX_UPLOAD_SIZE = int(os.environ.get("MAX_UPLOAD_MB", "200")) * 1024 * 1024
+
+# The container networks nginx reaches the app from (podman's defaults). Bolt
+# takes the visitor's address from X-Forwarded-For only from these: without
+# them its login limit per address counted every visitor as one.
+BOLT_TRUSTED_PROXIES = [
+    str(ipaddress.ip_network(j.strip(), strict=False))
+    for j in os.environ.get("KEAMANAN_JARINGAN_PROXY", "10.88.0.0/16,10.89.0.0/16").split(",")
+    if j.strip()
+]
 
 # Fields one form may post. Django's default is 1000, and the inspection
 # checklists post more: Kendaraan Diesel has 141 parts with up to nine fields

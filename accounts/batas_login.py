@@ -37,6 +37,7 @@ def _kunci(request, username):
     # Neither does an unknown address (the API reached without nginx).
     ip = ip_klien(request)
     daftar = [] if not ip or alamat_bersama(ip) else [f"ip:{ip}"]
+    username = (username or "").replace("\x00", "")  # PostgreSQL refuses it
     if username:
         daftar.append(f"u:{username.strip().lower()[:150]}")
     return daftar

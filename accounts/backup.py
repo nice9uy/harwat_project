@@ -1,8 +1,15 @@
 """Backup menu (superuser only): make, list, download, upload and delete
 backups (the database zipped together with the uploaded photos), and restore
 one: put the data and the photos back as they were when it was made."""
+import contextlib
+import datetime
+import fcntl
+import json
 import re
+import shutil
 import sqlite3
+import tempfile
+import time
 import uuid
 import zipfile
 from pathlib import Path
@@ -15,6 +22,9 @@ from django.core.files.storage import default_storage
 from django.core.management import CommandError, call_command
 from django.core.management.color import no_style
 from django.db import DatabaseError, connection, transaction
+from django.db.migrations.loader import MigrationLoader
+from django.db.migrations.operations import RenameField, RenameModel, RunPython, RunSQL, SeparateDatabaseAndState
+from django.db.migrations.recorder import MigrationRecorder
 from django.http import FileResponse, Http404
 from django.shortcuts import redirect, render
 from django.utils import timezone
@@ -50,56 +60,92 @@ def _salin_database(tujuan):
         finally:
             salinan.close()
         return berkas
+    return _dump_json(tujuan)
+
+
+def _dump_json(tujuan):
     berkas = tujuan.with_suffix(".json")
     with open(berkas, "w", encoding="utf-8") as f, transaction.atomic():
         # One snapshot for every table: dumpdata reads them one by one, and a
         # row saved meanwhile could point at one its table was read without,
         # a backup that can't be restored.
-        with connection.cursor() as cursor:
-            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
-        call_command("dumpdata", "--natural-foreign", "--exclude", "contenttypes", "--exclude", "sessions", stdout=f)
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+        # Permissions have other ids on another server: groups and users name
+        # theirs (natural keys), the table itself stays that server's own.
+        call_command(
+            "dumpdata", "--natural-foreign", "--exclude", "contenttypes", "--exclude", "auth.permission",
+            "--exclude", "sessions", stdout=f,
+        )
     return berkas
 
 
-def _nama_baru(jenis):
-    """backup-<now>-<jenis>, a second later for as long as a backup of that
-    name is there: two made within one second (the safety copy of a restore
-    right after a backup) must not overwrite each other."""
-    import datetime
-
+def _beri_nama(sementara, jenis):
+    """Move the finished file ``sementara`` to backup-<now>-<jenis>, or a
+    second later for as long as that name is taken; returns it. The name is
+    claimed first (a file only one process can create), so two backups that
+    end within one second never overwrite each other."""
     waktu = timezone.localtime()
     while True:
         nama = f"backup-{waktu:%Y%m%d-%H%M%S}-{jenis}"
-        if not any(_dir().glob(f"{nama}.*")):
-            return nama
+        klaim = _dir() / f".{nama}.klaim"
         waktu += datetime.timedelta(seconds=1)
+        try:
+            klaim.touch(exist_ok=False)
+        except FileExistsError:
+            continue
+        try:
+            if not any(_dir().glob(f"{nama}.*")):
+                return sementara.replace(_dir() / f"{nama}{sementara.suffix}")
+        finally:
+            klaim.unlink(missing_ok=True)
 
 
-def buat(jenis):
+@contextlib.contextmanager
+def _folder_sementara():
+    """A folder for a file still being made, out of the list's sight and
+    removed afterwards; also clears what a killed run left a day ago."""
+    batas = time.time() - 24 * 3600
+    for pola in (".buat-*", ".pulih-*", ".backup-*.klaim"):
+        for sisa in _dir().glob(pola):
+            with contextlib.suppress(OSError):
+                if sisa.stat().st_mtime < batas:
+                    shutil.rmtree(sisa) if sisa.is_dir() else sisa.unlink()
+    folder = Path(tempfile.mkdtemp(prefix=".buat-", dir=_dir()))
+    try:
+        yield folder
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
+def buat(jenis, hilang=None):
     """Make a backup now; ``jenis``: "database", or "lengkap" (or "otomatis",
     by Backup Otomatis) for a zip of the database and every uploaded photo.
-    Returns the file; a backup that fails leaves none behind."""
-    nama = _nama_baru(jenis)
-    try:
-        return _buat(nama, jenis)
-    except BaseException:
-        for sisa in _dir().glob(f"{nama}.*"):
-            sisa.unlink(missing_ok=True)
-        raise
+    Returns the file, listed only once it is whole. ``hilang``: a list that
+    gets the names of photos deleted while it was made (they are left out)."""
+    with _folder_sementara() as folder:
+        return _beri_nama(_buat(folder / "database", jenis, [] if hilang is None else hilang), jenis)
 
 
-def _buat(nama, jenis):
-    database = _salin_database(_dir() / nama)
-    if jenis == "database":
+def _buat(tujuan, jenis, hilang):
+    database = _salin_database(tujuan)
+    if jenis == "database" and database.suffix == ".sqlite3":
         return database
-    arsip = _dir() / f"{nama}.zip"
+    arsip = tujuan.with_name("arsip.zip")
     with zipfile.ZipFile(arsip, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(database, f"database{database.suffix}")
-        for foto in _semua_media():
-            with default_storage.open(foto, "rb") as f:
-                # Photos are JPEG already: stored as they are, not squeezed again.
-                z.writestr(zipfile.ZipInfo.from_file(database, f"media/{foto}"), f.read(), zipfile.ZIP_STORED)
-    database.unlink()
+        if database.suffix == ".json":  # a SQLite copy holds this itself
+            z.writestr(VERSI_DI_ZIP, json.dumps({"migrasi": sorted(MigrationRecorder(connection).applied_migrations())}))
+        for foto in [] if jenis == "database" else _semua_media():
+            try:
+                with default_storage.open(foto, "rb") as f:
+                    isi = f.read()
+            except FileNotFoundError:  # deleted or replaced since the list was made
+                hilang.append(foto)
+                continue
+            # Photos are JPEG already: stored as they are, not squeezed again.
+            z.writestr(zipfile.ZipInfo.from_file(database, f"media/{foto}"), isi, zipfile.ZIP_STORED)
     return arsip
 
 
@@ -112,10 +158,51 @@ KATA_PULIHKAN = "PULIHKAN"
 # sessions out (and its permissions point at these very rows).
 TABEL_TETAP = {"django_content_type", "auth_permission", "django_session", "django_migrations"}
 DATABASE_DI_ZIP = ("database.sqlite3", "database.json")
+# Next to database.json: the migrations its data had been through.
+VERSI_DI_ZIP = "versi.json"
+# A migration with one of these moves data; the others only change tables.
+UBAH_DATA = (RunPython, RunSQL, RenameField, RenameModel, SeparateDatabaseAndState)
 
 
 class BackupTidakCocok(Exception):
     """The file is not a backup this installation can restore; says why."""
+
+
+def _periksa_versi(migrasi, dimigrasi_ulang):
+    """Refuse a backup whose data (been through ``migrasi``: (app, name)
+    pairs) doesn't fit this version of the app: from a newer one, or, unless
+    it is migrated after the restore (``dimigrasi_ulang``), from before a
+    migration that moved data, which would silently be lost."""
+    migrasi = {tuple(m) for m in migrasi}
+    disk = MigrationLoader(connection).disk_migrations
+    app = {a for a, _ in disk}
+    asing = sorted(m for m in migrasi - set(disk) - set(MigrationRecorder(connection).applied_migrations()) if m[0] in app)
+    if asing:
+        raise BackupTidakCocok(
+            f"Backup ini dibuat oleh versi aplikasi yang lebih baru ({'.'.join(asing[-1])}). Perbarui aplikasi dulu."
+        )
+    if dimigrasi_ulang:
+        return
+    kurang = sorted(
+        kunci for kunci, m in disk.items()
+        if kunci not in migrasi and any(isinstance(o, UBAH_DATA) for o in m.operations)
+    )
+    if kurang:
+        raise BackupTidakCocok(
+            f"Backup ini dibuat sebelum susunan data berubah ({'.'.join(kurang[0])}), sehingga sebagian isinya akan hilang. "
+            "Pasang aplikasi versi saat backup itu dibuat, pulihkan di sana, lalu perbarui aplikasinya."
+        )
+
+
+def tanpa_versi(berkas):
+    """Whether ``berkas`` is a JSON backup from before they carried their version."""
+    if berkas.suffix != ".zip":
+        return berkas.suffix == ".json"
+    try:
+        with zipfile.ZipFile(berkas) as arsip:
+            return "database.json" in arsip.namelist() and VERSI_DI_ZIP not in arsip.namelist()
+    except (OSError, zipfile.BadZipFile):
+        return False
 
 
 def _pulihkan_database(berkas):
@@ -128,9 +215,10 @@ def _pulihkan_database(berkas):
         sumber = sqlite3.connect(f"file:{berkas}?mode=ro", uri=True)
         try:
             try:
-                sumber.execute("select 1 from django_migrations limit 1")
+                migrasi = sumber.execute("select app, name from django_migrations").fetchall()
             except sqlite3.Error:
                 raise BackupTidakCocok("File ini bukan database aplikasi.") from None
+            _periksa_versi(migrasi, dimigrasi_ulang=True)
             connection.ensure_connection()
             sumber.backup(connection.connection)
         finally:
@@ -147,7 +235,8 @@ def _pulihkan_database(berkas):
             connection.ops.sql_flush(no_style(), tabel, reset_sequences=True, allow_cascade=True)
         )
         # A dump from an older version may name fields that are gone since.
-        call_command("loaddata", str(berkas), ignorenonexistent=True, verbosity=0)
+        # An older dump may still hold the permissions (see _dump_json).
+        call_command("loaddata", str(berkas), ignorenonexistent=True, exclude=["auth.permission"], verbosity=0)
 
 
 def _pulihkan_media(arsip):
@@ -176,6 +265,8 @@ def pulihkan(berkas):
             nama_db = next((n for n in DATABASE_DI_ZIP if n in arsip.namelist()), None)
             if nama_db is None:
                 raise BackupTidakCocok("File zip ini tidak berisi database aplikasi.")
+            if VERSI_DI_ZIP in arsip.namelist():
+                _periksa_versi(json.loads(arsip.read(VERSI_DI_ZIP))["migrasi"], dimigrasi_ulang=False)
             sementara = _dir() / f".pulih-{uuid.uuid4().hex}{Path(nama_db).suffix}"
             try:
                 with arsip.open(nama_db) as sumber, open(sementara, "wb") as tujuan:
@@ -187,6 +278,7 @@ def pulihkan(berkas):
                 sementara.unlink(missing_ok=True)
     else:
         _pulihkan_database(berkas)
+    _keadaan_diam()
     # The WireGuard server's config follows the peers now in the database.
     from .vpn_utils import tulis_server_conf
     try:
@@ -194,6 +286,20 @@ def pulihkan(berkas):
     except OSError:
         pass
     return foto
+
+
+def _keadaan_diam():
+    """What a backup says was going on when it was made is over: the automatic
+    backup that made it, and the maintenance mode a safety copy is made in."""
+    from .keamanan import lupakan_pemeliharaan
+    from .models import BackupOtomatis, Pemeliharaan, RiwayatBackupOtomatis
+
+    Pemeliharaan.objects.update(aktif=False)
+    lupakan_pemeliharaan()
+    BackupOtomatis.objects.update(sedang_jalan_sejak=None, minta_jalan=False)
+    RiwayatBackupOtomatis.objects.filter(berhasil=None).update(
+        berhasil=False, selesai=timezone.now(), pesan="Hasilnya tidak tercatat: data dipulihkan dari backup ini.",
+    )
 
 
 def _semua_media(awalan=""):
@@ -235,7 +341,14 @@ def _berkas(nama):
 def konteks_backup():
     """What the Backup tab shows: the backups here."""
     semua = daftar()
-    return {"backup_list": semua, "total": sum(b["ukuran"] for b in semua), "folder": _dir()}
+    return {
+        "backup_list": semua, "total": sum(b["ukuran"] for b in semua), "folder": _dir(),
+        "unggah_maks": settings.BOLT_MAX_UPLOAD_SIZE,
+    }
+
+
+def pesan_hilang(hilang):
+    return f" {len(hilang)} foto dilewati karena dihapus saat backup berjalan." if hilang else ""
 
 
 @login_required
@@ -258,12 +371,13 @@ def backup_buat(request):
     jenis = request.POST.get("jenis", "lengkap")
     if jenis not in ("database", "lengkap"):
         raise Http404
+    hilang = []
     try:
-        berkas = buat(jenis)
+        berkas = buat(jenis, hilang)
     except GAGAL_BUAT as galat:
         messages.error(request, f"Backup gagal dibuat: {galat}")
     else:
-        messages.success(request, f"Backup {berkas.name} berhasil dibuat.")
+        messages.success(request, f"Backup {berkas.name} berhasil dibuat.{pesan_hilang(hilang)}")
     return redirect("accounts:backup")
 
 
@@ -289,10 +403,6 @@ def backup_hapus(request, nama):
     return render(request, "accounts/_backup_hapus.html", {"nama": nama, "captcha_kode": captcha_hapus.buat(request, f"backup:{nama}")})
 
 
-# Uploaded backups: at most this big (the app's own upload limit applies too).
-UNGGAH_MAKS = 2 * 1024 * 1024 * 1024
-
-
 @login_required
 @require_POST
 def backup_unggah(request):
@@ -304,43 +414,105 @@ def backup_unggah(request):
     if berkas is None:
         messages.error(request, "Pilih file backup (.zip) terlebih dahulu.")
         return redirect("accounts:backup")
-    if berkas.size > UNGGAH_MAKS:
+    if berkas.size > settings.BOLT_MAX_UPLOAD_SIZE:
         messages.error(request, "File backup terlalu besar.")
         return redirect("accounts:backup")
-    tujuan = _dir() / f"{_nama_baru('lengkap')}.zip"
-    with open(tujuan, "wb") as f:
-        for potongan in berkas.chunks():
-            f.write(potongan)
     try:
-        with zipfile.ZipFile(tujuan) as arsip:
-            sah = any(n in arsip.namelist() for n in DATABASE_DI_ZIP)
-    except zipfile.BadZipFile:
-        sah = False
-    if not sah:
-        tujuan.unlink(missing_ok=True)
-        messages.error(request, "File itu bukan backup aplikasi ini (harus file .zip hasil unduhan menu Backup).")
+        with _folder_sementara() as folder:
+            sementara = folder / "arsip.zip"
+            with open(sementara, "wb") as f:
+                for potongan in berkas.chunks():
+                    f.write(potongan)
+            try:
+                with zipfile.ZipFile(sementara) as arsip:
+                    sah = any(n in arsip.namelist() for n in DATABASE_DI_ZIP)
+            except zipfile.BadZipFile:
+                sah = False
+            if not sah:
+                messages.error(request, "File itu bukan backup aplikasi ini (harus file .zip hasil unduhan menu Backup).")
+                return redirect("accounts:backup")
+            tujuan = _beri_nama(sementara, "lengkap")
+    except OSError as galat:
+        messages.error(request, f"Backup gagal diunggah: {galat}")
         return redirect("accounts:backup")
     messages.success(request, f"Backup diunggah sebagai {tujuan.name}. Tekan Pulihkan pada baris itu untuk memakainya.")
     return redirect("accounts:backup")
+
+
+# Before a restore the app is closed this long: the other processes read the
+# maintenance state again every 5 seconds, and a form being saved can finish.
+JEDA_TUTUP = 6
+
+
+@contextlib.contextmanager
+def _aplikasi_ditutup():
+    """Maintenance mode around a restore: what others save meanwhile would be
+    lost without a word. Afterwards it is as it was before, whatever the
+    backup says."""
+    from django.contrib.auth.models import User
+
+    from . import keamanan
+    from .models import Pemeliharaan
+
+    semula = Pemeliharaan.objects.first()
+    if semula is None or not semula.aktif:
+        Pemeliharaan.objects.all().delete()
+        Pemeliharaan.objects.create(aktif=True, pesan="Data sedang dipulihkan dari backup.")
+        keamanan.lupakan_pemeliharaan()
+        time.sleep(JEDA_TUTUP)
+    try:
+        yield
+    finally:
+        Pemeliharaan.objects.all().delete()
+        if semula is not None:
+            if not User.objects.filter(pk=semula.diubah_oleh_id).exists():
+                semula.diubah_oleh = None
+            semula.save(force_insert=True)
+        keamanan.lupakan_pemeliharaan()
+
+
+@contextlib.contextmanager
+def _kunci_pulih():
+    """Yields whether this is the only restore under way (the backup folder is
+    shared by the app's processes; a killed one lets go by itself)."""
+    with open(_dir() / ".pulih.kunci", "w") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            yield False
+        else:
+            yield True
 
 
 @login_required
 def backup_pulihkan(request, nama):
     """GET: confirmation for the modal. POST (with KATA_PULIHKAN typed): make
     a backup of the present state first, so the restore can be undone, then
-    restore ``nama``."""
+    restore ``nama``, with the app closed to everyone else meanwhile."""
     _superuser(request)
     berkas = _berkas(nama)
     if request.method != "POST":
-        return render(request, "accounts/_backup_pulihkan.html", {"nama": nama, "kata": KATA_PULIHKAN})
+        return render(request, "accounts/_backup_pulihkan.html", {
+            "nama": nama, "kata": KATA_PULIHKAN, "tanpa_versi": tanpa_versi(berkas),
+        })
     if request.POST.get("konfirmasi", "").strip().upper() != KATA_PULIHKAN:
         messages.error(request, f"Pemulihan dibatalkan: ketik {KATA_PULIHKAN} untuk melanjutkan.")
         return redirect("accounts:backup")
+    with _kunci_pulih() as sendiri:
+        if not sendiri:
+            messages.error(request, "Pemulihan lain sedang berjalan. Tunggu sampai selesai.")
+            return redirect("accounts:backup")
+        with _aplikasi_ditutup():
+            _pulihkan_dengan_pengaman(request, berkas)
+    return redirect("accounts:backup")
+
+
+def _pulihkan_dengan_pengaman(request, berkas):
     try:
         pengaman = buat("lengkap")
     except GAGAL_BUAT as galat:
         messages.error(request, f"Pemulihan dibatalkan: backup pengaman gagal dibuat ({galat}).")
-        return redirect("accounts:backup")
+        return
     try:
         foto = pulihkan(berkas)
     except BackupTidakCocok as galat:
@@ -356,6 +528,5 @@ def backup_pulihkan(request, nama):
         request.session.modified = True
         messages.success(
             request,
-            f"Data dipulihkan dari {nama} ({foto} foto). Keadaan sebelumnya tersimpan di {pengaman.name}.",
+            f"Data dipulihkan dari {berkas.name} ({foto} foto). Keadaan sebelumnya tersimpan di {pengaman.name}.",
         )
-    return redirect("accounts:backup")

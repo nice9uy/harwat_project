@@ -317,6 +317,8 @@ HTTP_PORT_TEKS="$(alamat_port http "$PORT_HTTP")"
         [ -f /proc/net/if_inet6 ] && echo "        listen [::]:${PASANGAN%%:*};"
         echo "        proxy_pass 127.0.0.1:${PASANGAN##*:};"
         echo "        proxy_protocol on;"
+        # A backup or restore answers only when it is done (default: 10m).
+        echo "        proxy_timeout 1h;"
         echo "    }"
     done
     echo "}"
@@ -404,8 +406,9 @@ done
 # could not write there.
 podman exec -u 0 "${PROYEK}_app1_1" chown app:app /vpn
 "${KOMPOS[@]}" exec -T app1 python manage.py vpn_server_conf
-# Kodam, Korem, Kodim and Koramil for Pengaturan > Satuan; skips what is there.
-"${KOMPOS[@]}" exec -T app1 python manage.py impor_satuan
+# Kodam, Korem, Kodim and Koramil for Pengaturan > Satuan, on the first
+# install only: later, units renamed or deleted there must not come back.
+"${KOMPOS[@]}" exec -T app1 python manage.py impor_satuan --bila-kosong
 
 # One-time moves from the old setup; each does nothing once it has been done.
 # The data: from the SQLite file into PostgreSQL (only into an empty database).

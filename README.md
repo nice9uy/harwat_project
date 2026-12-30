@@ -216,6 +216,19 @@ podman cp podman_app1_1:/app/backup/<nama-berkas> ~/                  # salin sa
 podman logs --tail 50 podman_penjadwal_1                             # log penjadwal backup otomatis
 ```
 
+Unggah lewat menu Backup dibatasi 200 MB (`MAX_UPLOAD_MB`). Backup yang lebih besar disalin
+langsung ke server; namanya harus berpola `backup-<tanggal>-<jam>-lengkap.zip`:
+
+```bash
+podman cp backup-20260101-080000-lengkap.zip podman_app1_1:/app/backup/
+podman exec -u 0 podman_app1_1 chown app:app /app/backup/backup-20260101-080000-lengkap.zip
+```
+
+Selama pemulihan pengguna lain melihat halaman pemeliharaan. Backup mencatat versi aplikasinya:
+backup dari versi yang lebih baru, atau dari sebelum susunan data berubah, ditolak dengan
+keterangan. Untuk backup lama seperti itu, pasang dulu versi aplikasi saat backup dibuat,
+pulihkan, lalu perbarui aplikasi.
+
 Cadangkan juga `.env.prod` dan folder `podman/tls/`: keduanya tidak ada di backup aplikasi
 maupun di git. `.env.prod` menyimpan kunci Django (yang juga mengenkripsi sandi Nextcloud/S3
 Backup Otomatis), password database, kunci Garage, dan kunci WireGuard.
@@ -223,7 +236,7 @@ Backup Otomatis), password database, kunci Garage, dan kunci WireGuard.
 ### Data dan perawatan lain
 
 ```bash
-podman exec podman_app1_1 python manage.py impor_satuan              # isi daftar Kodam/Korem/Kodim/Koramil (aman diulang)
+podman exec podman_app1_1 python manage.py impor_satuan              # isi daftar Kodam/Korem/Kodim/Koramil (aman diulang, tetapi satuan yang sudah diganti nama atau dihapus akan muncul lagi)
 podman exec podman_app1_1 python manage.py hitung_status_kendaraan   # hitung ulang status Siap/Rusak Ringan/Rusak Berat
 podman exec podman_app1_1 python manage.py vpn_server_conf           # tulis ulang wg0.conf dari peer di database
 podman exec podman_app1_1 python manage.py impor_media /app/migrasi-media   # salin foto lama ke Garage

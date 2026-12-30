@@ -4,8 +4,7 @@ from urllib.parse import urlencode, urlsplit
 
 from django.conf import settings
 from django.contrib import messages
-from django.contrib.auth import login
-from django.db.models import Q, prefetch_related_objects
+from django.db.models import prefetch_related_objects
 from django.http import Http404, HttpResponseNotFound
 from django.http import HttpResponse
 from django.shortcuts import redirect, resolve_url
@@ -13,7 +12,6 @@ from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
 
 from . import roles
-from .models import VpnPeer
 
 
 def _htmx(request):
@@ -127,38 +125,6 @@ def superuser_only(view):
                 return HttpResponseNotFound(NOT_FOUND)
             return view(request, *args, **kwargs)
     return wrapper
-
-
-class VpnAutoLoginMiddleware:
-    """Auto-login anggota tim whose request comes from their registered WireGuard VPN IP.
-
-    Only applies to TIM roles. Skipped if already authenticated or the account is switched off.
-    """
-
-    def __init__(self, get_response):
-        self.get_response = get_response
-
-    def __call__(self, request):
-        if not settings.DEBUG and not request.user.is_authenticated:
-            remote_ip = request.META.get("REMOTE_ADDR", "")
-            if remote_ip:
-                peer = self._find_peer(remote_ip)
-                if peer and roles.keanggotaan_kode(peer.user) in roles.TIM:
-                    peer.user.backend = "django.contrib.auth.backends.ModelBackend"
-                    login(request, peer.user)
-        return self.get_response(request)
-
-    def _find_peer(self, remote_ip):
-        peer = (
-            VpnPeer.objects
-            .filter(Q(client_ip=remote_ip) | Q(client_ip__startswith=remote_ip + "/"))
-            .exclude(client_ip="")
-            .filter(user__is_active=True)
-            .select_related("user")
-            .prefetch_related("user__groups")
-            .first()
-        )
-        return peer
 
 
 # Session key set at login when the password typed was roles.DEFAULT_PASSWORD.

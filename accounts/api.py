@@ -23,7 +23,7 @@ api = BoltAPI()
 from django_bolt.param_functions import Cookie, Header  # noqa: E402
 
 from . import batas_login  # noqa: E402
-from .keamanan import tolak_bila_diblokir  # noqa: E402
+from .keamanan import klaim_token, pemilik_token, tolak_bila_diblokir  # noqa: E402
 
 revocation_store = DjangoORMRevocation(model="accounts.RevokedToken")
 
@@ -65,12 +65,14 @@ async def login(request, credentials: LoginCredentials, x_real_ip: Annotated[str
     menit = await sync_to_async(batas_login.mulai_percobaan)(permintaan, credentials.username)
     if menit:
         raise HTTPException(status_code=429, detail=f"Too many failed logins, try again in {menit} minutes")
-    user = await aauthenticate(username=credentials.username, password=credentials.password)
+    user = None
+    if "\x00" not in credentials.username + credentials.password:  # PostgreSQL refuses it
+        user = await aauthenticate(username=credentials.username, password=credentials.password)
     if user is None or not user.is_active:
         await sync_to_async(batas_login.catat_gagal)(permintaan, credentials.username)
         raise HTTPException(status_code=401, detail="Invalid credentials")
     await sync_to_async(batas_login.catat_berhasil)(permintaan, credentials.username)
-    pair = create_token_pair(user, secret=settings.SECRET_KEY, method="pwd")
+    pair = create_token_pair(user, secret=settings.SECRET_KEY, method="pwd", claims=klaim_token(user))
     return {
         "access_token": pair.access_token,
         "refresh_token": pair.refresh_token,
@@ -81,11 +83,16 @@ async def login(request, credentials: LoginCredentials, x_real_ip: Annotated[str
 @api.post("/auth/refresh", auth=[refresh_auth], guards=[IsAuthenticated()], tags=["auth"])
 async def refresh(request, x_real_ip: Annotated[str | None, Header(alias="x-real-ip")] = None) -> TokenPairResponse:
     await tolak_bila_diblokir(x_real_ip)
+    klaim = request["context"]["auth_claims"]
+    user = await sync_to_async(pemilik_token)(klaim)
+    if user is None:  # switched off, or another password since
+        raise HTTPException(status_code=401, detail="Invalid or reused refresh token")
     try:
         pair = await rotate_refresh_token(
-            request["context"]["auth_claims"],
+            klaim,
             store=revocation_store,
             secret=settings.SECRET_KEY,
+            claims=klaim_token(user),
         )
     except TokenRotationError:
         raise HTTPException(status_code=401, detail="Invalid or reused refresh token")

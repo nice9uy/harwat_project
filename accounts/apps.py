@@ -30,8 +30,11 @@ class AccountsConfig(AppConfig):
         m2m_changed.connect(_kabar_aktivasi, sender=User.groups.through, dispatch_uid="accounts_kabar_aktivasi_grup")
 
 
-def _tulis_vpn(sender, **kwargs):
-    """Every change to a peer rewrites the WireGuard server's config."""
+def _tulis_vpn(sender, raw=False, **kwargs):
+    """Every change to a peer rewrites the WireGuard server's config (a
+    restored backup, raw, once at its end: accounts.backup.pulihkan)."""
+    if raw:
+        return
     from django.db import transaction
     from .vpn_utils import tulis_server_conf
     transaction.on_commit(tulis_server_conf)

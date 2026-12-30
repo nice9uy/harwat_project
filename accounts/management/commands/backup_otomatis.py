@@ -1,6 +1,6 @@
 """Run Backup Otomatis (accounts.backup_otomatis) when it is due; with
 --terus also record Analisis Armada's monthly vehicle status every hour
-(accounts.analisis.catat_berkala).
+(accounts.analisis.catat_berkala) and clean up once a day (accounts.bersih).
 
     python manage.py backup_otomatis          # once: run if due, then stop
     python manage.py backup_otomatis --terus  # the penjadwal container: check every minute
@@ -11,7 +11,7 @@ from django.core.management.base import BaseCommand
 from django.db import close_old_connections
 from django.utils import timezone
 
-from accounts import analisis, backup_otomatis
+from accounts import analisis, backup_otomatis, bersih
 from accounts.models import BackupOtomatis
 
 JEDA = 60  # seconds between two checks
@@ -45,6 +45,10 @@ class Command(BaseCommand):
                     analisis.catat_berkala()
                 except Exception as galat:
                     self.stderr.write(f"Penjadwal (status bulanan): {type(galat).__name__}: {galat}")
+                try:
+                    bersih.bersihkan_harian()
+                except Exception as galat:
+                    self.stderr.write(f"Penjadwal (pembersihan): {type(galat).__name__}: {galat}")
             if not terus:
                 return
             time.sleep(JEDA)

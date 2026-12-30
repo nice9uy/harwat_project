@@ -5,12 +5,13 @@ from django.test import TransactionTestCase
 from django_bolt.auth import create_token_pair
 from django_bolt.testing import TestClient
 
+from accounts.keamanan import klaim_token
 from fleet.api import api
 from fleet.models import Vehicle
 
 
 def _auth_headers(user):
-    pair = create_token_pair(user, secret=settings.SECRET_KEY, method="pwd")
+    pair = create_token_pair(user, secret=settings.SECRET_KEY, method="pwd", claims=klaim_token(user))
     return {"Authorization": f"Bearer {pair.access_token}"}
 
 

@@ -16,8 +16,15 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("berkas", nargs="?", default=str(BERKAS), help="CSV berkolom jenis,nama,keterangan")
+        parser.add_argument(
+            "--bila-kosong", action="store_true",
+            help="Hanya bila belum ada satuan sama sekali (prod.sh): satuan yang diganti nama atau dihapus tidak kembali.",
+        )
 
     def handle(self, *args, **options):
+        if options["bila_kosong"] and Satuan.objects.exists():
+            self.stdout.write("Satuan sudah terisi, tidak diubah.")
+            return
         with open(options["berkas"], newline="") as f:
             baris = list(csv.DictReader(f))
         ada = {Satuan.kunci(nama) for nama in Satuan.objects.values_list("nama", flat=True)}

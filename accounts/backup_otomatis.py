@@ -131,7 +131,8 @@ def kerjakan(atur, manual=False):
 
     riwayat = RiwayatBackupOtomatis.objects.create(manual=manual, tujuan=atur.tujuan)
     try:
-        berkas = backup.buat("otomatis")
+        hilang = []
+        berkas = backup.buat("otomatis", hilang)
         riwayat.nama_berkas, riwayat.ukuran = berkas.name, berkas.stat().st_size
         _rapikan_lokal(backup._dir(), atur.simpan)
         tujuan = tujuan_dari(atur)
@@ -142,6 +143,7 @@ def kerjakan(atur, manual=False):
             tujuan.kirim(berkas)
             _rapikan(tujuan, atur.simpan, baru=berkas.name)
             riwayat.pesan = f"Tersimpan di server ini dan terkirim ke {tujuan.label}."
+        riwayat.pesan += backup.pesan_hilang(hilang)
         riwayat.berhasil = True
     except GagalKirim as galat:
         riwayat.berhasil = False

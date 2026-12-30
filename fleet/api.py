@@ -1,21 +1,21 @@
-from typing import Annotated
-
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 
 from django_bolt import BoltAPI
-from django_bolt.param_functions import Header
-from django_bolt.auth import IsAuthenticated, JWTAuthentication, extract_user_id_from_context
+from django_bolt.auth import IsAuthenticated, JWTAuthentication
 from django_bolt.exceptions import HTTPException
 from django_bolt.serializers import Serializer, field
 from django_bolt.views import CreateMixin, DestroyMixin, ListMixin, RetrieveMixin, UpdateMixin, ViewSet
 
+from accounts.keamanan import PenjagaApi, pemilik_token
+
 from .models import Vehicle
 from .services import get_fleet_summary
 
-api = BoltAPI()
+# The blacklist and maintenance mode count here too.
+api = BoltAPI(middleware=[PenjagaApi])
 
 access_auth = JWTAuthentication(secret=settings.SECRET_KEY)
 
@@ -100,11 +100,9 @@ async def _hanya_superuser(request):
     # Like the Kendaraan menu: vehicles are listed, counted, added, changed
     # and deleted by a superuser only (any other account would sidestep its
     # role's menus). Read from the database, not the token: the account
-    # may have changed since the token was issued.
-    from django.contrib.auth import get_user_model
-
-    uid = extract_user_id_from_context(request)
-    if not uid or not await get_user_model().objects.filter(pk=uid, is_active=True, is_superuser=True).aexists():
+    # (or its password) may have changed since the token was issued.
+    user = await sync_to_async(pemilik_token)(request["context"]["auth_claims"])
+    if user is None or not user.is_superuser:
         raise HTTPException(status_code=403, detail="Superuser only")
 
 
@@ -130,9 +128,6 @@ class VehicleViewSet(ListMixin, RetrieveMixin, CreateMixin, UpdateMixin, Destroy
 
 
 @api.get("/api/fleet/summary", auth=[access_auth], guards=[IsAuthenticated()])
-async def fleet_summary(request, x_real_ip: Annotated[str | None, Header(alias="x-real-ip")] = None) -> FleetSummaryResponse:
-    from accounts.keamanan import tolak_bila_diblokir  # accounts depends on fleet, not the other way round
-
-    await tolak_bila_diblokir(x_real_ip)
+async def fleet_summary(request) -> FleetSummaryResponse:
     await _hanya_superuser(request)
     return await sync_to_async(get_fleet_summary)()

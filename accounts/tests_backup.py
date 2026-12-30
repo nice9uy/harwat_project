@@ -3,6 +3,7 @@ import sqlite3
 import tempfile
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 from django.contrib.auth.models import Group, User
 from django.db import connection
@@ -29,12 +30,16 @@ class BackupTests(TransactionTestCase):
         override = override_settings(BACKUP_DIR=Path(self.tmp.name) / "backup", MEDIA_ROOT=media)
         override.enable()
         self.addCleanup(override.disable)
+        # The wait for the other processes to notice the maintenance mode.
+        jeda = mock.patch.object(backup, "JEDA_TUTUP", 0)
+        jeda.start()
+        self.addCleanup(jeda.stop)
         User.objects.create_superuser(username="root", password="rahasia-123")
         self.client.login(username="root", password="rahasia-123")
         self.url = reverse("accounts:backup")
 
     def _akhiran(self):
-        return "sqlite3" if connection.vendor == "sqlite" else "json"
+        return "sqlite3" if connection.vendor == "sqlite" else "zip"
 
     def test_superuser_only(self):
         self.assertContains(self.client.get(self.url), f'<a href="{self.url}" class=')
@@ -51,7 +56,7 @@ class BackupTests(TransactionTestCase):
         Vehicle.objects.create(nopol="B 1 BK", merek="Uji")
         self.assertRedirects(self.client.post(reverse("accounts:backup_buat"), {"jenis": "database"}), self.url)
         (b,) = backup.daftar()
-        # A SQLite file on SQLite, a JSON dump on any other engine (PostgreSQL in production).
+        # A SQLite file on SQLite, a zipped JSON dump on any other engine (PostgreSQL in production).
         self.assertRegex(b["nama"], rf"^backup-\d{{8}}-\d{{6}}-database\.{self._akhiran()}$")
         halaman = self.client.get(self.url)
         self.assertContains(halaman, b["nama"])
@@ -60,6 +65,9 @@ class BackupTests(TransactionTestCase):
         isi = b"".join(unduh.streaming_content)
         if connection.vendor != "sqlite":
             import json
+            from io import BytesIO
+            with zipfile.ZipFile(BytesIO(isi)) as z:
+                isi = z.read("database.json")
             kendaraan = [r for r in json.loads(isi) if r["model"] == "fleet.vehicle"]
             self.assertEqual([r["fields"]["nopol"] for r in kendaraan], ["B 1 BK"])
             return
@@ -74,7 +82,8 @@ class BackupTests(TransactionTestCase):
         (b,) = backup.daftar()
         self.assertTrue(b["nama"].endswith("-lengkap.zip"))
         with zipfile.ZipFile(Path(self.tmp.name) / "backup" / b["nama"]) as z:
-            self.assertEqual(sorted(z.namelist()), [f"database.{self._akhiran()}", "media/kendaraan/a.jpg"])
+            database = ["database.sqlite3"] if connection.vendor == "sqlite" else ["database.json", "versi.json"]
+            self.assertEqual(set(z.namelist()), {*database, "media/kendaraan/a.jpg"})
             self.assertEqual(z.read("media/kendaraan/a.jpg"), b"foto")
 
     def test_delete_and_only_backup_names_are_served(self):
