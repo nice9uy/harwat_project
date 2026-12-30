@@ -230,13 +230,17 @@ def perbarui_status(vehicle):
     Worked out under the vehicle's row lock: an inspection and a repair saved
     at once would otherwise each work it out from what was there before the
     other, and the later write could leave the older answer. One after the
-    other, the second sees everything committed before it."""
+    other, the second sees everything committed before it. ``vehicle`` itself
+    may have been read long before that, so the stored row is what counts."""
     from django.db import transaction
 
     with transaction.atomic():
-        Vehicle.objects.select_for_update().filter(pk=vehicle.pk).first()
-        status = status_kendaraan(vehicle)
-        if vehicle.status != status:
-            vehicle.status = status
-            vehicle.save(update_fields=["status"])
+        terkini = Vehicle.objects.select_for_update().filter(pk=vehicle.pk).first()
+        if terkini is None:  # deleted meanwhile
+            return vehicle.status
+        status = status_kendaraan(terkini)
+        if terkini.status != status:
+            terkini.status = status
+            terkini.save(update_fields=["status"])
+    vehicle.status = status
     return status

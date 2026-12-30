@@ -7,12 +7,12 @@ import uuid
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db import transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.http import urlencode
 
+from fleet.images import simpan_utuh
 from fleet.models import Vehicle
 
 from . import golongan
@@ -47,16 +47,17 @@ def rusak_view(request):
             errors.append("Isi alasan / keterangan kerusakan.")
         fotos = clean_foto(request.FILES, "rusak_foto", "kerusakan", errors)
         if not errors:
-            with transaction.atomic():
+            with simpan_utuh() as baru:
                 # The row lock makes a second send wait for the first and see it.
                 Vehicle.objects.select_for_update().filter(pk=vehicle.pk).first()
                 if not KendaraanRusak.objects.filter(
                     vehicle=vehicle, pelapor=laporan_user, alasan=alasan,
                     dibuat_pada__gte=timezone.now() - datetime.timedelta(seconds=KIRIM_GANDA_DETIK),
                 ).exists():
-                    KendaraanRusak.objects.create(
+                    baru.append(KendaraanRusak(
                         vehicle=vehicle, pelapor=laporan_user, alasan=alasan, **KendaraanRusak.kolom_foto(fotos),
-                    )
+                    ))
+                    baru[-1].save()
                 golongan.perbarui_status(vehicle)
             messages.success(request, f"Kendaraan {vehicle.nopol} dinyatakan Rusak/Tidak Layak Pakai.")
             return redirect(f"{reverse('accounts:rusak')}?{urlencode({'nopol': vehicle.nopol})}")

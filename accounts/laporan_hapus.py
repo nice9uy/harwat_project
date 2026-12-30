@@ -8,11 +8,12 @@ import string
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.db.models import FileField, ProtectedError
+from django.db.models import ProtectedError
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 
+from fleet.images import berkas as _berkas
 from fleet.models import Vehicle
 
 from . import golongan, roles
@@ -28,16 +29,6 @@ JENIS = {
 
 def boleh_hapus(user):
     return roles.boleh_ubah_laporan(user)
-
-
-def _berkas(objek):
-    """The files (photos) of model instances, to remove once their rows are gone."""
-    hasil = []
-    for o in objek:
-        for f in o._meta.fields:
-            if isinstance(f, FileField) and getattr(o, f.name):
-                hasil.append(getattr(o, f.name))
-    return hasil
 
 
 def _milik(qs, field, users):

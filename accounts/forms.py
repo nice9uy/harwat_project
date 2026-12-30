@@ -685,6 +685,15 @@ class _ChecklistForm(forms.ModelForm):
                 item["jumlah"] = jumlah
             item.update(self.clean_item_extra(prefix, f"{nomor}. {nama}", errors))
             items.append(item)
+        # Otherwise the vehicle is out of use with nothing on the repair list
+        # and nothing saying why.
+        if (
+            cleaned.get("kesimpulan") not in (None, "siap_pakai") and not cleaned.get("keterangan")
+            and not any(item["kondisi"] in KONDISI_WAJIB_BUKTI for item in items)
+        ):
+            errors.append(
+                "Semua komponen Baik/Ada, tetapi kesimpulannya bukan Siap Pakai: isi Keterangan dengan alasannya."
+            )
         if errors:
             raise forms.ValidationError(errors)
         self.cleaned_items = items

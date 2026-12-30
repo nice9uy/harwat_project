@@ -1,8 +1,12 @@
 from django.contrib import admin
+from django.db import transaction
 
 from treebeard.admin import TreeAdmin
 from treebeard.forms import movenodeform_factory
 
+from fleet.models import Vehicle
+
+from . import golongan
 from .models import (
     AktivitasMencurigakan,
     LogError,
@@ -47,6 +51,41 @@ from .models import (
 )
 
 
+class StatusKendaraanMixin:
+    """For what a vehicle's status is worked out from (golongan.status_kendaraan):
+    changed or deleted here, the status follows as it does in the app."""
+
+    jalur_kendaraan = "vehicle"  # from the model to its vehicle
+
+    def _id_kendaraan(self, qs):
+        return set(qs.order_by().values_list(self.jalur_kendaraan, flat=True))
+
+    def _perbarui(self, ids):
+        for vehicle in Vehicle.objects.filter(pk__in=ids).order_by("pk"):
+            golongan.perbarui_status(vehicle)
+
+    def save_model(self, request, obj, form, change):
+        # The vehicle it was on, too: it may be moved to another.
+        lama = self._id_kendaraan(self.model.objects.filter(pk=obj.pk)) if change else set()
+        super().save_model(request, obj, form, change)
+        self._perbarui(lama | self._id_kendaraan(self.model.objects.filter(pk=obj.pk)))
+
+    def save_related(self, request, form, formsets, change):
+        super().save_related(request, form, formsets, change)
+        self._perbarui(self._id_kendaraan(self.model.objects.filter(pk=form.instance.pk)))
+
+    def delete_model(self, request, obj):
+        ids = self._id_kendaraan(self.model.objects.filter(pk=obj.pk))
+        super().delete_model(request, obj)
+        self._perbarui(ids)
+
+    def delete_queryset(self, request, queryset):
+        with transaction.atomic():
+            ids = self._id_kendaraan(self.model.objects.filter(pk__in=list(queryset.values_list("pk", flat=True))))
+            super().delete_queryset(request, queryset)
+            self._perbarui(ids)
+
+
 @admin.register(Laporan)
 class LaporanAdmin(admin.ModelAdmin):
     list_display = ["nama", "nip", "pangkat", "jabatan", "satuan", "dibuat_pada"]
@@ -69,7 +108,7 @@ class PemeriksaanGolonganBItemInline(admin.TabularInline):
 
 
 @admin.register(PemeriksaanGolonganB)
-class PemeriksaanGolonganBAdmin(admin.ModelAdmin):
+class PemeriksaanGolonganBAdmin(StatusKendaraanMixin, admin.ModelAdmin):
     list_display = [
         "vehicle", "pemeriksa", "pembagian_kelas", "eselon_reparasi",
         "macam_pemeriksaan", "buku_jalan", "kesatuan", "dibuat_pada",
@@ -82,7 +121,8 @@ class PemeriksaanGolonganBAdmin(admin.ModelAdmin):
 
 
 @admin.register(PemeriksaanGolonganBItem)
-class PemeriksaanGolonganBItemAdmin(admin.ModelAdmin):
+class PemeriksaanGolonganBItemAdmin(StatusKendaraanMixin, admin.ModelAdmin):
+    jalur_kendaraan = "pemeriksaan__vehicle"
     list_display = ["pemeriksaan", "nomor", "nama_alat", "jumlah", "kondisi", "keterangan"]
     list_filter = ["kondisi", "nama_alat"]
     list_select_related = ["pemeriksaan__vehicle"]
@@ -90,7 +130,8 @@ class PemeriksaanGolonganBItemAdmin(admin.ModelAdmin):
 
 
 @admin.register(PerbaikanGolonganB)
-class PerbaikanGolonganBAdmin(admin.ModelAdmin):
+class PerbaikanGolonganBAdmin(StatusKendaraanMixin, admin.ModelAdmin):
+    jalur_kendaraan = "item__pemeriksaan__vehicle"
     list_display = ["item", "kendaraan", "kondisi", "jumlah", "teknisi", "dibuat_pada"]
     list_filter = ["kondisi"]
     list_select_related = ["item__pemeriksaan__vehicle", "teknisi"]
@@ -108,7 +149,7 @@ class PemeriksaanBermotorItemInline(admin.TabularInline):
 
 
 @admin.register(PemeriksaanBermotor)
-class PemeriksaanBermotorAdmin(admin.ModelAdmin):
+class PemeriksaanBermotorAdmin(StatusKendaraanMixin, admin.ModelAdmin):
     list_display = [
         "vehicle", "pemeriksa", "bbm", "buku_harian", "macam_pemeriksaan", "tempat_pemeriksaan", "ukuran_ban", "dibuat_pada",
     ]
@@ -120,7 +161,8 @@ class PemeriksaanBermotorAdmin(admin.ModelAdmin):
 
 
 @admin.register(PemeriksaanBermotorItem)
-class PemeriksaanBermotorItemAdmin(admin.ModelAdmin):
+class PemeriksaanBermotorItemAdmin(StatusKendaraanMixin, admin.ModelAdmin):
+    jalur_kendaraan = "pemeriksaan__vehicle"
     list_display = ["pemeriksaan", "nomor", "nama_alat", "kondisi", "keterangan"]
     list_filter = ["kondisi", "nama_alat"]
     list_select_related = ["pemeriksaan__vehicle"]
@@ -128,7 +170,8 @@ class PemeriksaanBermotorItemAdmin(admin.ModelAdmin):
 
 
 @admin.register(PerbaikanBermotor)
-class PerbaikanBermotorAdmin(admin.ModelAdmin):
+class PerbaikanBermotorAdmin(StatusKendaraanMixin, admin.ModelAdmin):
+    jalur_kendaraan = "item__pemeriksaan__vehicle"
     list_display = ["item", "kendaraan", "kondisi", "teknisi", "dibuat_pada"]
     list_filter = ["kondisi"]
     list_select_related = ["item__pemeriksaan__vehicle", "teknisi"]
@@ -154,7 +197,7 @@ class PemeriksaanDieselItemInline(admin.TabularInline):
 
 
 @admin.register(PemeriksaanDiesel)
-class PemeriksaanDieselAdmin(admin.ModelAdmin):
+class PemeriksaanDieselAdmin(StatusKendaraanMixin, admin.ModelAdmin):
     list_display = ["vehicle", "pemeriksa", "km_mil", "jam_mesin", "buku_pemeliharaan", "kondisi_ranmor", "dibuat_pada"]
     list_filter = ["macam_pemeriksaan", "kondisi_ranmor", "buku_pemeliharaan"]
     list_select_related = ["vehicle", "pemeriksa"]
@@ -164,7 +207,8 @@ class PemeriksaanDieselAdmin(admin.ModelAdmin):
 
 
 @admin.register(PemeriksaanDieselItem)
-class PemeriksaanDieselItemAdmin(admin.ModelAdmin):
+class PemeriksaanDieselItemAdmin(StatusKendaraanMixin, admin.ModelAdmin):
+    jalur_kendaraan = "pemeriksaan__vehicle"
     list_display = ["pemeriksaan", "nomor", "nama_alat", "satuan", "jumlah_riil", "jumlah_nyata", "kondisi", "keterangan"]
     list_filter = ["kondisi"]
     list_select_related = ["pemeriksaan__vehicle"]
@@ -172,7 +216,8 @@ class PemeriksaanDieselItemAdmin(admin.ModelAdmin):
 
 
 @admin.register(PerbaikanDiesel)
-class PerbaikanDieselAdmin(admin.ModelAdmin):
+class PerbaikanDieselAdmin(StatusKendaraanMixin, admin.ModelAdmin):
+    jalur_kendaraan = "item__pemeriksaan__vehicle"
     list_display = ["item", "kendaraan", "kondisi", "teknisi", "dibuat_pada"]
     list_filter = ["kondisi"]
     list_select_related = ["item__pemeriksaan__vehicle", "teknisi"]
@@ -190,7 +235,7 @@ class PemeriksaanJeepDieselItemInline(admin.TabularInline):
 
 
 @admin.register(PemeriksaanJeepDiesel)
-class PemeriksaanJeepDieselAdmin(admin.ModelAdmin):
+class PemeriksaanJeepDieselAdmin(StatusKendaraanMixin, admin.ModelAdmin):
     list_display = ["vehicle", "pemeriksa", "km_mil", "jam_mesin", "buku_pemeliharaan", "kondisi_ranmor", "dibuat_pada"]
     list_filter = ["macam_pemeriksaan", "kondisi_ranmor", "buku_pemeliharaan"]
     list_select_related = ["vehicle", "pemeriksa"]
@@ -200,7 +245,8 @@ class PemeriksaanJeepDieselAdmin(admin.ModelAdmin):
 
 
 @admin.register(PemeriksaanJeepDieselItem)
-class PemeriksaanJeepDieselItemAdmin(admin.ModelAdmin):
+class PemeriksaanJeepDieselItemAdmin(StatusKendaraanMixin, admin.ModelAdmin):
+    jalur_kendaraan = "pemeriksaan__vehicle"
     list_display = ["pemeriksaan", "nomor", "nama_alat", "satuan", "jumlah_riil", "jumlah_nyata", "kondisi", "keterangan"]
     list_filter = ["kondisi"]
     list_select_related = ["pemeriksaan__vehicle"]
@@ -208,7 +254,8 @@ class PemeriksaanJeepDieselItemAdmin(admin.ModelAdmin):
 
 
 @admin.register(PerbaikanJeepDiesel)
-class PerbaikanJeepDieselAdmin(admin.ModelAdmin):
+class PerbaikanJeepDieselAdmin(StatusKendaraanMixin, admin.ModelAdmin):
+    jalur_kendaraan = "item__pemeriksaan__vehicle"
     list_display = ["item", "kendaraan", "kondisi", "teknisi", "dibuat_pada"]
     list_filter = ["kondisi"]
     list_select_related = ["item__pemeriksaan__vehicle", "teknisi"]
@@ -226,7 +273,7 @@ class PemeriksaanRantisItemInline(admin.TabularInline):
 
 
 @admin.register(PemeriksaanRantis)
-class PemeriksaanRantisAdmin(admin.ModelAdmin):
+class PemeriksaanRantisAdmin(StatusKendaraanMixin, admin.ModelAdmin):
     list_display = ["vehicle", "pemeriksa", "km_mil", "jam_mesin", "buku_pemeliharaan", "kondisi_ranmor", "dibuat_pada"]
     list_filter = ["macam_pemeriksaan", "kondisi_ranmor", "buku_pemeliharaan"]
     list_select_related = ["vehicle", "pemeriksa"]
@@ -236,7 +283,8 @@ class PemeriksaanRantisAdmin(admin.ModelAdmin):
 
 
 @admin.register(PemeriksaanRantisItem)
-class PemeriksaanRantisItemAdmin(admin.ModelAdmin):
+class PemeriksaanRantisItemAdmin(StatusKendaraanMixin, admin.ModelAdmin):
+    jalur_kendaraan = "pemeriksaan__vehicle"
     list_display = ["pemeriksaan", "nomor", "nama_alat", "satuan", "jumlah_riil", "jumlah_nyata", "kondisi", "keterangan"]
     list_filter = ["kondisi"]
     list_select_related = ["pemeriksaan__vehicle"]
@@ -244,7 +292,8 @@ class PemeriksaanRantisItemAdmin(admin.ModelAdmin):
 
 
 @admin.register(PerbaikanRantis)
-class PerbaikanRantisAdmin(admin.ModelAdmin):
+class PerbaikanRantisAdmin(StatusKendaraanMixin, admin.ModelAdmin):
+    jalur_kendaraan = "item__pemeriksaan__vehicle"
     list_display = ["item", "kendaraan", "kondisi", "teknisi", "dibuat_pada"]
     list_filter = ["kondisi"]
     list_select_related = ["item__pemeriksaan__vehicle", "teknisi"]
@@ -262,7 +311,7 @@ class PemeriksaanRansusItemInline(admin.TabularInline):
 
 
 @admin.register(PemeriksaanRansus)
-class PemeriksaanRansusAdmin(admin.ModelAdmin):
+class PemeriksaanRansusAdmin(StatusKendaraanMixin, admin.ModelAdmin):
     list_display = ["vehicle", "pemeriksa", "km_mil", "jam_mesin", "buku_pemeliharaan", "kondisi_ranmor", "dibuat_pada"]
     list_filter = ["macam_pemeriksaan", "kondisi_ranmor", "buku_pemeliharaan"]
     list_select_related = ["vehicle", "pemeriksa"]
@@ -272,7 +321,8 @@ class PemeriksaanRansusAdmin(admin.ModelAdmin):
 
 
 @admin.register(PemeriksaanRansusItem)
-class PemeriksaanRansusItemAdmin(admin.ModelAdmin):
+class PemeriksaanRansusItemAdmin(StatusKendaraanMixin, admin.ModelAdmin):
+    jalur_kendaraan = "pemeriksaan__vehicle"
     list_display = ["pemeriksaan", "nomor", "nama_alat", "satuan", "jumlah_riil", "jumlah_nyata", "kondisi", "keterangan"]
     list_filter = ["kondisi"]
     list_select_related = ["pemeriksaan__vehicle"]
@@ -280,7 +330,8 @@ class PemeriksaanRansusItemAdmin(admin.ModelAdmin):
 
 
 @admin.register(PerbaikanRansus)
-class PerbaikanRansusAdmin(admin.ModelAdmin):
+class PerbaikanRansusAdmin(StatusKendaraanMixin, admin.ModelAdmin):
+    jalur_kendaraan = "item__pemeriksaan__vehicle"
     list_display = ["item", "kendaraan", "kondisi", "teknisi", "dibuat_pada"]
     list_filter = ["kondisi"]
     list_select_related = ["item__pemeriksaan__vehicle", "teknisi"]
@@ -358,7 +409,7 @@ class BawahanPimpinanAdmin(admin.ModelAdmin):
 
 
 @admin.register(KendaraanRusak)
-class KendaraanRusakAdmin(admin.ModelAdmin):
+class KendaraanRusakAdmin(StatusKendaraanMixin, admin.ModelAdmin):
     list_display = ["vehicle", "pelapor", "alasan", "dibuat_pada"]
     list_select_related = ["vehicle", "pelapor"]
     search_fields = ["vehicle__nopol", "pelapor__nama", "alasan"]

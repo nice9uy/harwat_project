@@ -22,6 +22,11 @@
           async kirim() {
               const kesimpulan = $root.querySelector('[name=kesimpulan]');
               if (!kesimpulan.reportValidity()) return;
+              if (this.kurangAlasan()) {
+                  this.alasanKurang = true;
+                  document.getElementById('id-keterangan').focus();
+                  return;
+              }
               const input = document.getElementById('id-captcha');
               if (!input.reportValidity()) return;
               this.sending = true;
@@ -240,6 +245,17 @@
               if (adaFoto || (catatan && catatan.value.trim())) return null;
               return { panel: bagian.dataset.panel, nama: bagian.dataset.nama, kondisi: this.WAJIB_BUKTI[kondisi.value] };
           },
+          alasanKurang: false,
+          kurangAlasan() {
+              // Not Siap Pakai while no part is damaged or missing: the
+              // Keterangan has to say why. Checked here too, as a form the
+              // server sends back has lost its photos.
+              const kesimpulan = $root.querySelector('[name=kesimpulan]:checked');
+              if (!kesimpulan || kesimpulan.value === 'siap_pakai') return false;
+              const rusak = [...$refs.pemeriksaan.querySelectorAll('input[type=radio][name^=alat_][name$=_kondisi]:checked')]
+                  .some((el) => el.value in this.WAJIB_BUKTI);
+              return !rusak && !document.getElementById('id-keterangan').value.trim();
+          },
           tanpaBukti() {
               return [...$refs.pemeriksaan.querySelectorAll('section[data-panel][data-nama]')]
                   .map((bagian) => this.kurangBukti(bagian)).filter(Boolean);
@@ -451,8 +467,9 @@
             <div class="mb-4">{% include "accounts/_kesimpulan.html" %}</div>
             <div class="mb-4">
                 <label for="id-keterangan" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">Keterangan <span class="font-normal text-slate-500 dark:text-slate-400">(opsional)</span></label>
-                <textarea id="id-keterangan" name="keterangan" rows="3"
+                <textarea id="id-keterangan" name="keterangan" rows="3" @input="alasanKurang = false"
                           class="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 shadow-sm dark:border-slate-600 dark:bg-slate-900 dark:text-slate-100 focus:border-gold focus:outline-none focus:ring-2 focus:ring-gold/40"></textarea>
+                <p x-show="alasanKurang" x-cloak role="alert" class="text-xs text-red-600 dark:text-red-400 mt-1">Semua komponen Baik/Ada, tetapi kesimpulannya bukan Siap Pakai: isi Keterangan dengan alasannya.</p>
             </div>
             <div class="mb-4 flex items-center gap-3">
                 {% include "_ikon_dialog.html" with jenis="keamanan" %}

@@ -1,5 +1,6 @@
 import datetime
 import json
+import re
 import secrets
 import string
 import uuid
@@ -18,6 +19,7 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme, urlencode
 from django.views.decorators.http import require_POST, require_http_methods
 
+from fleet.images import simpan_utuh
 from fleet.models import Vehicle
 
 from . import batas_login, dashboard, golongan, km_jadwal, pemeriksaan, pimpinan_tim, roles, status
@@ -570,9 +572,27 @@ def _new_captcha_code():
     return "".join(secrets.choice(CAPTCHA_ALPHABET) for _ in range(6))
 
 
-# The same inspector inspecting the same vehicle again within this many
+# The same inspection sent again by the same inspector within this many
 # seconds is Simpan sent twice, not a second inspection.
 SIMPAN_GANDA_DETIK = 120
+
+
+def _pemeriksaan_sama(lama, hasil, form):
+    """Whether the stored inspection ``lama`` holds what ``form`` (saved into
+    the unsaved ``hasil``) says. Photos are shrunk and renamed on the way, so
+    only how many there are is compared."""
+    for nama in form._meta.fields:
+        kolom = hasil._meta.get_field(nama).attname
+        a, b = getattr(lama, kolom), getattr(hasil, kolom)
+        if (bool(a) != bool(b)) if nama == "foto_km" else (a != b):
+            return False
+    tersimpan = {item.nomor: item for item in lama.items.all()}
+    return len(tersimpan) == len(form.cleaned_items) and all(
+        (item := tersimpan.get(baru["nomor"])) is not None
+        and len(item.daftar_foto) == len(baru["fotos"])
+        and all(getattr(item, k) == v for k, v in baru.items() if k != "fotos")
+        for baru in form.cleaned_items
+    )
 
 
 @login_required
@@ -607,24 +627,27 @@ def laporan_view(request):
             # pooled connection (PgBouncer) for as long as the encoding takes.
             hasil = pemeriksaan_form.save(commit=False)
             hasil.pemeriksa = laporan_user
-            with transaction.atomic():
+            with simpan_utuh() as baru:
                 # Simpan sent twice (both read the captcha before either
                 # saved) must not record the inspection twice: the vehicle's
                 # row lock lets the second wait for the first, then see it.
+                # A corrected form is not a repeat, and is saved.
                 Vehicle.objects.select_for_update().filter(pk=hasil.vehicle_id).first()
-                ganda = golongan_cfg.pemeriksaan_model.objects.filter(
+                terakhir = golongan_cfg.pemeriksaan_model.objects.filter(
                     vehicle_id=hasil.vehicle_id, pemeriksa=laporan_user,
                     dibuat_pada__gte=timezone.now() - datetime.timedelta(seconds=SIMPAN_GANDA_DETIK),
-                ).exists()
-                if not ganda:
+                ).order_by("-dibuat_pada", "-id").first()
+                if terakhir is None or not _pemeriksaan_sama(terakhir, hasil, pemeriksaan_form):
+                    baru.append(hasil)
                     hasil.save()
                     for item in pemeriksaan_form.cleaned_items:
                         fotos = item.pop("fotos")
-                        golongan_cfg.item_model.objects.create(
+                        baru.append(golongan_cfg.item_model(
                             pemeriksaan=hasil, **golongan_cfg.item_model.kolom_foto(fotos), **item,
-                        )
-            # The dashboard's Siap / Rusak Ringan / Rusak Berat follow the inspection.
-            golongan.perbarui_status(hasil.vehicle)
+                        ))
+                        baru[-1].save()
+                # The dashboard's Siap / Rusak Ringan / Rusak Berat follow the inspection.
+                golongan.perbarui_status(hasil.vehicle)
             DraftPemeriksaan.objects.filter(vehicle=hasil.vehicle, pemeriksa=request.user).delete()
             request.session.pop("laporan_captcha", None)
             messages.success(request, f"Pemeriksaan {hasil.vehicle.nopol} berhasil disimpan.")
@@ -928,6 +951,38 @@ def _clean_perbaikan(data, files, daftar, kondisi, pakai_jumlah):
 PERBAIKAN_GANDA_DETIK = 120
 
 
+def _item_dikirim(cfg, vehicle, data):
+    """The parts of ``vehicle`` opened in the posted form, and how many of the
+    opened ones no longer exist. Straight from the form, not from the list of
+    parts to repair: that list may have changed since the page was opened."""
+    dibuka = {
+        int(cocok[1]) for nama in data
+        if (cocok := re.fullmatch(r"perbaikan_([0-9]{1,18})_aktif", nama)) and data.get(nama)
+    }
+    items = list(
+        cfg.item_model.objects.filter(pk__in=dibuka, pemeriksaan__vehicle=vehicle).order_by("nomor", "pk")
+    )
+    return items, len(dibuka) - len(items)
+
+
+def _alasan_ditolak(cfg, item, terakhir):
+    """Why ``item`` is not on the repair list (any more): ``terakhir`` is the
+    vehicle's latest inspection."""
+    label = f"{item.nomor}. {item.nama_alat}"
+    if terakhir is None or item.pemeriksaan_id > terakhir.pk:
+        return f"{label}: pemeriksaannya sudah dihapus."
+    if item.pemeriksaan_id != terakhir.pk:
+        waktu = timezone.localtime(terakhir.dibuat_pada)
+        return (
+            f"{label}: sudah ada pemeriksaan baru oleh {terakhir.pemeriksa.nama} ({waktu:%d-%m-%Y %H:%M}). "
+            "Isi perbaikan dari daftar yang baru."
+        )
+    perbaikan = cfg.perbaikan_model.objects.filter(item=item).select_related("teknisi").first()
+    if perbaikan is not None:
+        return f"{label}: sudah diperbaiki oleh {perbaikan.teknisi.nama}."
+    return f"{label}: kondisinya sudah Baik/Ada, tidak perlu diperbaiki."
+
+
 @login_required
 def perbaikan_view(request):
     laporan_user = Laporan.objects.filter(akun=request.user).order_by("-dibuat_pada").first()
@@ -940,33 +995,54 @@ def perbaikan_view(request):
         elif cfg is None:
             errors.append("Scan QR Code kendaraan terlebih dahulu.")
         else:
-            _, terakhir = _riwayat_pemeriksaan(vehicle)
-            entries, errors = _clean_perbaikan(
-                request.POST, request.FILES, _perlu_perbaikan(vehicle, terakhir), pemeriksaan.KONDISI_PERBAIKAN, cfg.pakai_jumlah,
-            )
+            items, hilang = _item_dikirim(cfg, vehicle, request.POST)
+            entries = []
+            if items or not hilang:
+                entries, errors = _clean_perbaikan(
+                    request.POST, request.FILES, items, pemeriksaan.KONDISI_PERBAIKAN, cfg.pakai_jumlah,
+                )
         if laporan_user and not errors:
-            with transaction.atomic():
+            ditolak = [f"{hilang} item: pemeriksaannya sudah dihapus."] if hilang else []
+            tersimpan = 0
+            with simpan_utuh() as baru:
                 # Simpan sent twice (a second click while the photos upload)
                 # must not record the same repair twice. The vehicle's row
                 # lock makes the second send wait for the first and see it
                 # (without it both pass the check below on PostgreSQL).
                 Vehicle.objects.select_for_update().filter(pk=vehicle.pk).first()
+                # What is left to repair is looked up under the lock too:
+                # another technician may have been first, or an inspector may
+                # have made a new inspection.
+                terakhir = getattr(vehicle, cfg.relasi).select_related("pemeriksa").order_by("-dibuat_pada", "-id").first()
+                perlu = {item.pk for item in _perlu_perbaikan(vehicle, terakhir)}
                 baru_saja = timezone.now() - datetime.timedelta(seconds=PERBAIKAN_GANDA_DETIK)
                 for entry in entries:
                     if cfg.perbaikan_model.objects.filter(
                         teknisi=laporan_user, item=entry["item"], kondisi=entry["kondisi"],
                         keterangan=entry["keterangan"], dibuat_pada__gte=baru_saja,
                     ).exists():
+                        tersimpan += 1
+                        continue
+                    if entry["item"].pk not in perlu:
+                        ditolak.append(_alasan_ditolak(cfg, entry["item"], terakhir))
                         continue
                     fotos = entry.pop("fotos")
-                    cfg.perbaikan_model.objects.create(
+                    baru.append(cfg.perbaikan_model(
                         teknisi=laporan_user, **cfg.perbaikan_model.kolom_foto(fotos), **entry,
-                    )
-            golongan.perbarui_status(vehicle)  # all parts repaired: Siap again
-            status.selesai(request.user, PekerjaanAktif.Jenis.PERBAIKAN, vehicle)
+                    ))
+                    baru[-1].save()
+                    tersimpan += 1
+                golongan.perbarui_status(vehicle)  # all parts repaired: Siap again
+            # Every opened part is saved or off the list, so the draft has no use left.
             DraftPerbaikan.objects.filter(vehicle=vehicle, teknisi=request.user).delete()
-            messages.success(request, f"Perbaikan {vehicle.nopol} berhasil disimpan ({len(entries)} item).")
-            return redirect(f"{reverse('accounts:perbaikan')}?{urlencode({'nopol': vehicle.nopol})}")
+            if tersimpan or not perlu:
+                status.selesai(request.user, PekerjaanAktif.Jenis.PERBAIKAN, vehicle)
+            if tersimpan:
+                messages.success(request, f"Perbaikan {vehicle.nopol} berhasil disimpan ({tersimpan} item).")
+                if ditolak:
+                    messages.warning(request, "Tidak disimpan: " + " ".join(ditolak))
+                return redirect(f"{reverse('accounts:perbaikan')}?{urlencode({'nopol': vehicle.nopol})}")
+            errors = ditolak
     return render(request, "accounts/perbaikan.html", {
         "laporan_user": laporan_user,
         "perbaikan_errors": errors,
