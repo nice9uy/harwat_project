@@ -60,6 +60,61 @@ class PerluServisTests(TestCase):
         Servis.objects.create(vehicle=self.vehicle, tanggal=timezone.localdate() - timedelta(days=20), jenis_servis="Oli")
         self.assertEqual(self._jatuh_tempo(), {})
 
+    def _servis(self, hari_lalu):
+        Servis.objects.create(
+            vehicle=self.vehicle, tanggal=timezone.localdate() - timedelta(days=hari_lalu), jenis_servis="Oli",
+        )
+
+    def test_first_reading_after_a_service_is_not_counted_from_zero(self):
+        self._atur(km=5000)
+        self._servis(hari_lalu=20)  # no reading by then: the vehicle came in later
+        self._periksa(50000, hari_lalu=10)
+        self.assertEqual(self._jatuh_tempo(), {})
+        self._periksa(55500)
+        self.assertEqual(self._jatuh_tempo(), {self.vehicle.pk: "5500 km sejak servis terakhir"})
+
+    def test_a_replaced_odometer_starts_the_count_again(self):
+        self._atur(km=5000)
+        self._periksa(90000, hari_lalu=60)
+        self._servis(hari_lalu=50)
+        self._periksa(100, hari_lalu=40)  # a new odometer
+        self.assertEqual(self._jatuh_tempo(), {})
+        self._periksa(5300)
+        self.assertEqual(self._jatuh_tempo(), {self.vehicle.pk: "5200 km sejak servis terakhir"})
+
+    def test_a_mistyped_reading_before_the_service_does_not_stop_the_count(self):
+        self._atur(km=5000)
+        self._periksa(520000, hari_lalu=90)  # meant 52000
+        self._periksa(52000, hari_lalu=60)
+        self._servis(hari_lalu=50)
+        self._periksa(57100)
+        self.assertEqual(self._jatuh_tempo(), {self.vehicle.pk: "5100 km sejak servis terakhir"})
+
+    def test_a_service_dated_ahead_has_not_happened_yet(self):
+        self._atur(km=5000, bulan=6)
+        Vehicle.objects.filter(pk=self.vehicle.pk).update(dibuat_pada=timezone.now() - timedelta(days=400))
+        self._periksa(9000)
+        self._servis(hari_lalu=-300)
+        alasan = self._jatuh_tempo()[self.vehicle.pk]
+        self.assertIn("bulan sejak ditambahkan", alasan)
+        self.assertIn("9000 km sejak awal", alasan)
+
+    def test_after_a_group_change_the_newest_reading_and_the_current_form_count(self):
+        from accounts.models import PemeriksaanDiesel, PemeriksaanDieselItem
+
+        self._atur(km=5000)
+        lama = PemeriksaanDiesel.objects.create(
+            pemeriksa=self.orang, vehicle=self.vehicle, km_berfungsi="ya", jam_mesin_berfungsi="ya",
+            buku_pemeliharaan="ada", kondisi_ranmor="jalan", macam_pemeriksaan="tehnis", km_mil=1000,
+        )
+        PemeriksaanDiesel.objects.filter(pk=lama.pk).update(dibuat_pada=timezone.now() - timedelta(days=60))
+        PemeriksaanDieselItem.objects.create(
+            pemeriksaan=lama, nomor=1, nama_alat="Radiator", satuan="bh", jumlah_riil=1, jumlah_nyata=1, kondisi="RB",
+        )
+        self._periksa(9000)
+        # Not "1 komponen belum diperbaiki": no page lists the old form's part to repair.
+        self.assertEqual(self._jatuh_tempo(), {self.vehicle.pk: "9000 km sejak awal"})
+
     def test_each_group_uses_its_own_row(self):
         self._atur(km=1000)
         self._periksa(5000)
@@ -127,3 +182,62 @@ class PerluServisKomponenTests(TestCase):
         User.objects.create_superuser(username="root_ps", password="rahasia-123")
         self.client.login(username="root_ps", password="rahasia-123")
         self.assertEqual(self.client.get(reverse("accounts:dashboard")).context["fleet_summary_kendaraan"]["service"], 1)
+
+
+class PerluServisOliTests(TestCase):
+    """Motor's oil parts have intervals of their own in Pengaturan > KM."""
+
+    def setUp(self):
+        self.orang = Laporan.objects.create(
+            nip="3", nama="N", pangkat="P", jabatan="J", satuan=Satuan.objects.create(nama="S3"),
+        )
+        self.motor = Vehicle.objects.create(nopol="B 4 SV", merek="Uji", group_kendaraan="bermotor")
+
+    def _periksa(self, km, hari_lalu, **kondisi):
+        from accounts.models import PemeriksaanBermotor, PemeriksaanBermotorItem
+
+        hasil = PemeriksaanBermotor.objects.create(
+            pemeriksa=self.orang, vehicle=self.motor, buku_harian="ada", macam_pemeriksaan="tehnis", km_kendaraan=km,
+        )
+        PemeriksaanBermotor.objects.filter(pk=hasil.pk).update(dibuat_pada=timezone.now() - timedelta(days=hari_lalu))
+        return {
+            nama: PemeriksaanBermotorItem.objects.create(
+                pemeriksaan=hasil, nomor=n, nama_alat=nama.replace("_", " "), kondisi=k,
+            )
+            for n, (nama, k) in enumerate(kondisi.items(), start=1)
+        }
+
+    def _perbaiki(self, item, hari_lalu):
+        from accounts.models import PerbaikanBermotor
+
+        p = PerbaikanBermotor.objects.create(teknisi=self.orang, item=item, kondisi="B")
+        PerbaikanBermotor.objects.filter(pk=p.pk).update(dibuat_pada=timezone.now() - timedelta(days=hari_lalu))
+
+    def _jatuh_tempo(self):
+        return km_jadwal.perlu_servis(Vehicle.objects.all()).get(self.motor.pk)
+
+    def test_oil_is_due_by_its_own_interval(self):
+        KmJadwal.objects.filter(komponen="Oli Mesin").update(interval_km=2000, interval_bulan=3)
+        Vehicle.objects.update(dibuat_pada=timezone.now() - timedelta(days=130))
+        self._periksa(2500, 1, Oli_Mesin="B")
+        self.assertEqual(self._jatuh_tempo(), "Oli Mesin: 4 bulan sejak ditambahkan · Oli Mesin: 2500 km sejak awal")
+
+    def test_only_its_own_repair_or_a_service_starts_the_oil_again(self):
+        KmJadwal.objects.filter(komponen="Oli Mesin").update(interval_km=2000)
+        item = self._periksa(2500, 40, Oli_Mesin="RR", Rem="RB")
+        self._perbaiki(item["Rem"], 30)
+        self._perbaiki(item["Oli_Mesin"], 35)
+        self._periksa(4400, 20, Oli_Mesin="B")
+        self.assertIsNone(self._jatuh_tempo())
+        self._periksa(4600, 10, Oli_Mesin="B", Rem="RB")
+        self.assertEqual(self._jatuh_tempo(), "1 komponen belum diperbaiki · Oli Mesin: 2100 km sejak servis terakhir")
+        lagi = self._periksa(4600, 9, Oli_Mesin="B", Rem="RB")
+        self._perbaiki(lagi["Rem"], 8)
+        self.assertEqual(self._jatuh_tempo(), "Oli Mesin: 2100 km sejak servis terakhir")
+        Servis.objects.create(vehicle=self.motor, tanggal=timezone.localdate(), jenis_servis="Ganti oli")
+        self.assertIsNone(self._jatuh_tempo())
+
+    def test_other_groups_are_not_due_by_it(self):
+        KmJadwal.objects.filter(komponen="Oli Mesin").update(interval_bulan=1)
+        Vehicle.objects.update(group_kendaraan="B", dibuat_pada=timezone.now() - timedelta(days=130))
+        self.assertIsNone(self._jatuh_tempo())

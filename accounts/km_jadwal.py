@@ -43,7 +43,7 @@ def daftar():
     ada = {k.komponen: k for k in KmJadwal.objects.filter(komponen__in=[t[0] for t in tanda])}
     hasil = []
     for komponen, form, label in tanda:
-        k = ada.get(komponen) or KmJadwal.objects.create(komponen=komponen)
+        k = ada.get(komponen) or KmJadwal.objects.get_or_create(komponen=komponen)[0]
         k.form, k.label = form, label
         hasil.append(k)
     return hasil
@@ -103,29 +103,78 @@ def _bulan_antara(awal, akhir):
     return bulan - 1 if akhir.day < awal.day else bulan
 
 
+def _km_sejak(bacaan, terakhir):
+    """Km driven since ``terakhir`` (a date; None: since new) from ``bacaan``,
+    [(date, km)] oldest first. The reading at the service is the last one by
+    then, or the first one after it when there was none yet."""
+    kini = bacaan[-1][1]
+    if terakhir is None:
+        return kini
+    sampai = [km for tanggal, km in bacaan if tanggal <= terakhir]
+    sesudah = [km for tanggal, km in bacaan if tanggal > terakhir]
+    if not sesudah:
+        return 0
+    awal = sampai[-1] if sampai else sesudah[0]
+    # Below the reading at the service: the odometer was replaced (or that
+    # reading mistyped), so count from the lowest one since.
+    return kini - (awal if kini >= awal else min(sesudah))
+
+
+def _lewat(aturan, terakhir, vehicle, bacaan):
+    """Why ``vehicle`` is past a KmJadwal's intervals, its last service being on ``terakhir`` (or None)."""
+    alasan = []
+    if aturan is None:
+        return alasan
+    if aturan.interval_bulan:
+        acuan = terakhir or (timezone.localtime(vehicle.dibuat_pada).date() if vehicle.dibuat_pada else None)
+        bulan = _bulan_antara(acuan, timezone.localdate()) if acuan else 0
+        if bulan >= aturan.interval_bulan:
+            alasan.append(f"{bulan} bulan sejak {'servis terakhir' if terakhir else 'ditambahkan'}")
+    if aturan.interval_km and bacaan:
+        km = _km_sejak(bacaan, terakhir)
+        if km >= aturan.interval_km:
+            alasan.append(f"{km} km sejak {'servis terakhir' if terakhir else 'awal'}")
+    return alasan
+
+
+def _terbaru(*tanggal):
+    return max((t for t in tanggal if t), default=None)
+
+
 def perlu_servis(vehicles):
     """{vehicle pk: reason} for the vehicles due a service: those with parts
-    still to repair (not Baik in their last inspection and not repaired to
-    Baik since), and those past the intervals of Pengaturan > KM for their
-    group (a group with neither set is never due by them):
+    still to repair (not Baik in the last inspection on their group's form and
+    not repaired to Baik since), and those past the intervals of Pengaturan >
+    KM for their group (a group with neither set is never due by them):
 
     * Waktu Servis: that many months since the last service (a Servis record
       or a repair), or since the vehicle was added when it never had one;
-    * Interval KM: the latest odometer reading (from the inspections) is that
-      many km past the reading at the last service (0 when never serviced, or
-      no reading by then).
+    * Interval KM: the odometer (read at the inspections) went up that many km
+      since the last service (_km_sejak), or since new when it never had one.
+
+    Motor's oil parts have intervals of their own, counted from the last
+    Servis record or repair of that very part.
     """
     vehicles = list(vehicles)
     aturan = {k.komponen: k for k in KmJadwal.objects.all()}
-    ids = [v.pk for v in vehicles]
-    servis = dict(Servis.objects.filter(vehicle__in=ids).values_list("vehicle").annotate(t=Max("tanggal")))
+    group = {v.pk: v.group_kendaraan for v in vehicles}
+    ids = list(group)
+    # A service dated ahead has not been done yet.
+    servis = dict(
+        Servis.objects.filter(vehicle__in=ids, tanggal__lte=timezone.localdate())
+        .values_list("vehicle").annotate(t=Max("tanggal"))
+    )
+    perbaikan = {}  # vehicle pk -> date of its last repair
     bacaan = {}  # vehicle pk -> [(date, km)], oldest first
     belum = {}  # vehicle pk -> parts still to repair
     for kode, cfg in golongan.GOLONGAN.items():
         kolom = KM_GOLONGAN[kode][1]
-        terakhir_periksa = {}  # vehicle pk -> its newest inspection's pk
+        # vehicle pk -> its newest inspection's pk. On its present group's form
+        # only: no page lists the parts of a former group's to repair them.
+        terakhir_periksa = {}
         for vid, pk in (
-            cfg.pemeriksaan_model.objects.filter(vehicle__in=ids).order_by("dibuat_pada", "id").values_list("vehicle_id", "pk")
+            cfg.pemeriksaan_model.objects.filter(vehicle__in=[vid for vid, g in group.items() if g == kode])
+            .order_by("dibuat_pada", "id").values_list("vehicle_id", "pk")
         ):
             terakhir_periksa[vid] = pk
         if terakhir_periksa:
@@ -147,34 +196,40 @@ def perlu_servis(vehicles):
             cfg.perbaikan_model.objects.filter(item__pemeriksaan__vehicle__in=ids)
             .values_list("item__pemeriksaan__vehicle").annotate(t=Max("dibuat_pada"))
         ):
-            tanggal = timezone.localtime(waktu).date()
-            servis[vid] = max(tanggal, servis.get(vid, tanggal))
+            perbaikan[vid] = _terbaru(perbaikan.get(vid), timezone.localtime(waktu).date())
         for vid, waktu, km in (
             cfg.pemeriksaan_model.objects.filter(vehicle__in=ids).exclude(**{kolom: None})
-            .order_by("dibuat_pada", "id").values_list("vehicle_id", "dibuat_pada", kolom)
+            .values_list("vehicle_id", "dibuat_pada", kolom)
         ):
-            bacaan.setdefault(vid, []).append((timezone.localtime(waktu).date(), km))
-    hari_ini = timezone.localdate()
+            bacaan.setdefault(vid, []).append((waktu, km))
+    # Sorted here: a vehicle that changed group has readings on two forms.
+    bacaan = {vid: [(timezone.localtime(w).date(), km) for w, km in sorted(b)] for vid, b in bacaan.items()}
+
+    motor = Vehicle.GroupKendaraan.KENDARAAN_BERMOTOR
+    oli = [
+        aturan[nama] for _, nama in pemeriksaan.KOMPONEN_BERMOTOR_BERNOMOR
+        if nama in pemeriksaan.KOMPONEN_BERMOTOR_KM and nama in aturan
+        and (aturan[nama].interval_km or aturan[nama].interval_bulan)
+    ]
+    perbaikan_oli = {}  # (vehicle pk, part) -> date of its last repair
+    if oli:
+        for vid, nama, waktu in (
+            golongan.GOLONGAN[motor].perbaikan_model.objects
+            .filter(item__pemeriksaan__vehicle__in=ids, item__nama_alat__in=[a.komponen for a in oli])
+            .values_list("item__pemeriksaan__vehicle", "item__nama_alat").annotate(t=Max("dibuat_pada"))
+        ):
+            perbaikan_oli[vid, nama] = timezone.localtime(waktu).date()
+
     hasil = {}
     for v in vehicles:
-        alasan = []
-        if belum.get(v.pk):
-            alasan.append(f"{belum[v.pk]} komponen belum diperbaiki")
-        a = aturan.get(KM_GOLONGAN.get(v.group_kendaraan, ("",))[0])
-        if a is None or not (a.interval_km or a.interval_bulan):
-            if alasan:
-                hasil[v.pk] = " · ".join(alasan)
-            continue
-        terakhir = servis.get(v.pk)
-        if a.interval_bulan:
-            acuan = terakhir or (timezone.localtime(v.dibuat_pada).date() if v.dibuat_pada else None)
-            if acuan and _bulan_antara(acuan, hari_ini) >= a.interval_bulan:
-                alasan.append(f"{_bulan_antara(acuan, hari_ini)} bulan sejak {'servis terakhir' if terakhir else 'ditambahkan'}")
-        if a.interval_km and bacaan.get(v.pk):
-            km_kini = bacaan[v.pk][-1][1]
-            km_servis = max((km for tanggal, km in bacaan[v.pk] if terakhir and tanggal <= terakhir), default=0)
-            if km_kini - km_servis >= a.interval_km:
-                alasan.append(f"{km_kini - km_servis} km sejak {'servis terakhir' if km_servis else 'awal'}")
+        alasan = [f"{belum[v.pk]} komponen belum diperbaiki"] if belum.get(v.pk) else []
+        km = bacaan.get(v.pk)
+        umum = aturan.get(KM_GOLONGAN.get(v.group_kendaraan, ("",))[0])
+        alasan += _lewat(umum, _terbaru(servis.get(v.pk), perbaikan.get(v.pk)), v, km)
+        if v.group_kendaraan == motor:
+            for a in oli:
+                terakhir = _terbaru(servis.get(v.pk), perbaikan_oli.get((v.pk, a.komponen)))
+                alasan += [f"{a.komponen}: {teks}" for teks in _lewat(a, terakhir, v, km)]
         if alasan:
             hasil[v.pk] = " · ".join(alasan)
     return hasil
