@@ -1,10 +1,12 @@
 """Server menu: Podman containers and the machine's CPU, RAM and storage."""
+import io
 import json
 import os
 import socketserver
 import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler
+from unittest import mock, skipUnless
 
 from django.contrib.auth.models import Group, User
 from django.test import TestCase, override_settings
@@ -57,6 +59,19 @@ class ServerTests(TestCase):
         self.assertContains(partial, "Diperbarui otomatis")
         self.assertNotContains(partial, "<html")
 
+    def test_cpu_and_ram_from_proc(self):
+        isi = {
+            "/proc/stat": ["cpu 100 0 100 700 100 0 0 0 0 0\n", "cpu 150 0 150 850 150 0 0 0 0 0\n"],
+            "/proc/meminfo": ["MemTotal: 1000 kB\nMemAvailable: 400 kB\nSwapTotal: 100 kB\nSwapFree: 75 kB\n"],
+        }
+        with mock.patch.object(server, "open", lambda path: io.StringIO(isi[path].pop(0)), create=True), \
+                mock.patch.object(server, "_cpu_terakhir", None), mock.patch.object(server.time, "sleep"):
+            cpu, ram = server.cpu(), server.ram()
+        self.assertEqual(cpu["persen"], 33.3)  # 100 busy of 300
+        self.assertEqual((ram["total"], ram["terpakai"], ram["persen"]), (1000 * 1024, 600 * 1024, 60.0))
+        self.assertEqual((ram["swap_total"], ram["swap_terpakai"]), (100 * 1024, 25 * 1024))
+
+    @skipUnless(os.path.exists("/proc/stat"), "CPU and RAM are read from /proc, which only Linux has")
     def test_measurements_are_sane(self):
         cpu, ram, storage = server.cpu(), server.ram(), server.storage()
         self.assertTrue(0 <= cpu["persen"] <= 100 and cpu["inti"] >= 1)

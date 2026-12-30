@@ -22,3 +22,21 @@ def akun(username, kode, password="rahasia-123"):
     user = User.objects.create_user(username=username, password=password)
     user.groups.add(Group.objects.get(name=roles.GROUP_NAMES[kode]))
     return user
+
+
+def profil(user, **ubah):
+    """The biodata of Info Profil, which inspections, repairs and additions are saved under."""
+    from accounts.models import Laporan, Satuan
+
+    data = {"nip": "1", "nama": "Budi Santoso", "pangkat": "Kapten", "jabatan": "Teknisi", "foto": "x.jpg", **ubah}
+    if "satuan" not in data:
+        data["satuan"] = Satuan.objects.get_or_create(nama="Satuan Kerja ABC")[0]
+    return Laporan.objects.create(akun=user, **data)
+
+
+def kode_hapus_user(client, user):
+    """The delete code Pengaturan's confirmation dialog shows for ``user``, as POST data."""
+    from django.urls import reverse
+
+    client.get(reverse("accounts:user_delete", args=[user.publik.uuid]))
+    return {"captcha": client.session[f"delete_captcha_{user.pk}"]}

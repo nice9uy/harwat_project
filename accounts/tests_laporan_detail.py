@@ -7,7 +7,7 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
-from accounts.tests_bantu import akun
+from accounts.tests_bantu import akun, profil
 from accounts.models import Laporan, PemeriksaanGolonganB, PemeriksaanGolonganBItem, Satuan
 from fleet.models import Vehicle
 
@@ -181,7 +181,7 @@ class LaporanPerbaikanDanPenambahanTests(TestCase):
             self._perbaikan(self._biodata(str(10 + i), f"Orang {i}"), n=2)
         self.assertEqual(sedikit, hitung())
 
-    def test_form_tambah_saves_biodata_as_penambah(self):
+    def test_form_tambah_saves_the_profile_as_penambah(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
 
         fotos = [SimpleUploadedFile(f"m{i}.gif", TINY_GIF, content_type="image/gif") for i in range(4)]
@@ -189,28 +189,22 @@ class LaporanPerbaikanDanPenambahanTests(TestCase):
         form = self.client.get(url, HTTP_HX_REQUEST="true")
         self.assertContains(form, 'hx-include="#form-tambah-biodata"')
         self.assertContains(form, "penambah=1")
-        data = {
-            "kepemilikan": "organik", "nopol": "B 7 X", "merek": "Isuzu", "foto": fotos,
-            "penambah-nip": "123", "penambah-nama": "Sari", "penambah-pangkat": "Letda",
-            "penambah-jabatan": "Staf", "penambah-satuan": self.satuan.pk,
-            "penambah-foto": SimpleUploadedFile("p.gif", TINY_GIF, content_type="image/gif"),
-        }
+        sari = profil(self.root, nama="Sari")
+        data = {"kepemilikan": "organik", "nopol": "B 7 X", "merek": "Isuzu", "foto": fotos}
         response = self.client.post(url, data, HTTP_HX_REQUEST="true")
         self.assertEqual(response["HX-Redirect"], reverse("accounts:form_tambah"))
         vehicle = Vehicle.objects.get(nopol="B 7 X")
-        self.assertEqual(vehicle.penambah.nama, "Sari")
-        self.assertEqual(vehicle.penambah.akun, self.root)
+        self.assertEqual(vehicle.penambah, sari)
         self.assertEqual(vehicle.ditambahkan_oleh, self.root)
-        # Only one of the two "foto" fields is the biodata photo.
         self.assertEqual(vehicle.fotos.count(), 4)
 
-    def test_form_tambah_without_complete_biodata_saves_nothing(self):
+    def test_form_tambah_without_a_profile_saves_nothing(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
 
         fotos = [SimpleUploadedFile(f"m{i}.gif", TINY_GIF, content_type="image/gif") for i in range(4)]
         url = reverse("fleet:vehicle_create") + "?group=B&penambah=1"
         response = self.client.post(url, {"kepemilikan": "organik", "nopol": "B 8 X", "merek": "Isuzu", "foto": fotos}, HTTP_HX_REQUEST="true")
-        self.assertContains(response, "Biodata pemeriksa belum lengkap")
+        self.assertContains(response, "Isi biodata di Info Profil terlebih dahulu.")
         self.assertFalse(Vehicle.objects.filter(nopol="B 8 X").exists())
 
     def test_penambahan_rows_open_modal_and_pdf(self):

@@ -402,8 +402,8 @@ uv run python manage.py test accounts fleet
 Tes perilaku halaman di browser (`accounts/tests_browser.py`) dilewati bila Playwright atau Google
 Chrome tidak ada. Untuk menjalankannya: `uv run --with playwright python manage.py test accounts.tests_browser`.
 
-Sebagian test lama masih gagal (alur biodata, captcha, menu Tim) dan belum diperbaiki; saat
-mengubah kode, bandingkan daftar test yang gagal sebelum dan sesudahnya.
+Semua test harus lulus: satu kegagalan saja berarti ada masalah baru. Pengukuran CPU dan RAM di
+`accounts/tests_server.py` dilewati di luar Linux.
 
 ## Susunan folder
 

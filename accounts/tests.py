@@ -1,4 +1,7 @@
+import os
+import re
 import tempfile
+from unittest import mock
 
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -18,7 +21,7 @@ from accounts.models import (
 )
 from accounts.roles import keanggotaan_kode
 from fleet.models import Vehicle
-from accounts.tests_bantu import akun, kode_hapus
+from accounts.tests_bantu import akun, kode_hapus, kode_hapus_user, profil
 
 
 def _satuan(nama="Satuan Kerja ABC"):
@@ -252,7 +255,7 @@ def _pemeriksaan_data(vehicle, **overrides):
         "pembagian_kelas": "2",
         "eselon_reparasi": "3",
         "macam_pemeriksaan": "tehnis",
-        "buku_jalan": "ada",
+        "kesimpulan": "siap_pakai",
         "kesatuan": _satuan("Yonif Mekanis 202/TM").pk,
         "ban_1": "90",
         "ban_8": "40",
@@ -262,6 +265,27 @@ def _pemeriksaan_data(vehicle, **overrides):
         data[f"alat_{nomor}_jml"] = "1"
     data.update(overrides)
     return data
+
+
+def _judul_alat(no, nama):
+    """A part's heading in the checklist (accounts/_pemeriksaan_item.html)."""
+    return f'{no}.</span> <span class="font-bold text-gold">{nama}</span>'
+
+
+def _menu_sidebar(response):
+    """URL names of the menus in the page's sidebar (not the logo's link)."""
+    nama = ("accounts:dashboard", "fleet:vehicle_list", "accounts:pemeriksaan", "accounts:form_tambah",
+            "accounts:history", "accounts:perbaikan", "accounts:pengaturan")
+    isi = response.content.decode()
+    return {n for n in nama if re.search(rf'<a href="{re.escape(reverse(n))}"[^>]*class="flex items-center gap-2 rounded-md', isi)}
+
+
+def _hapus_sebagai_superuser(client, vehicle):
+    """Only a superuser reaches Hapus in Armada: the attempt's page, code included."""
+    client.force_login(akun("root", "superuser"))
+    return client.post(
+        reverse("fleet:vehicle_delete", args=[vehicle.uuid]), kode_hapus(client, f"kendaraan:{vehicle.uuid}"), follow=True,
+    )
 
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
@@ -289,9 +313,10 @@ class LaporanViewTests(TestCase):
         self.assertContains(response, "Form Pemeriksaan")
 
     def test_sidebar_link_navigates_in_same_tab(self):
+        profil(self.user)
         self.client.login(username="teknisi1", password="rahasia-123")
-        response = self.client.get(reverse("accounts:dashboard"))
-        self.assertContains(response, f'href="{reverse("accounts:pemeriksaan")}" class=')
+        response = self.client.get(reverse("accounts:info_profile"))
+        self.assertIn("accounts:pemeriksaan", _menu_sidebar(response))
         self.assertNotContains(response, 'target="_blank"')
 
     def test_jenis_pemeriksaan_has_qr_scan_button(self):
@@ -321,109 +346,67 @@ class LaporanViewTests(TestCase):
         for i in range(1, 9):
             self.assertContains(response, f'name="ban_{i}" min="0" max="100"')
         for no, nama in ((1, "Motor"), (20, "Gear Belakang"), (21, "Rantai"), (40, "Cat")):
-            self.assertContains(response, f"{no}.</span> {nama}")
+            self.assertContains(response, _judul_alat(no, nama))
             self.assertContains(response, f'name="alat_{no}_jml"')
             # One accordion panel per part.
-            self.assertContains(response, f'@click="open = open === {no} ? null : {no}"')
+            self.assertContains(response, f'@click="open = open === {no} ? null : {no};')
             for slot in range(1, 5):
                 self.assertContains(response, f'type="file" id="alat_{no}_foto_{slot}" name="alat_{no}_foto"')
             self.assertContains(response, f'<textarea id="alat_{no}_keterangan" name="alat_{no}_keterangan"')
             for kode in ("B", "RR", "RB"):
                 self.assertContains(response, f'name="alat_{no}_kondisi" value="{kode}"')
 
-    def test_shows_all_fields(self):
+    def test_biodata_is_filled_in_on_info_profil(self):
         self.client.login(username="teknisi1", password="rahasia-123")
-        response = self.client.get(reverse("accounts:pemeriksaan"))
+        form = self.client.get(reverse("accounts:info_profile_edit"))
         for field in ("nip", "nama", "pangkat", "jabatan", "satuan", "foto"):
-            self.assertContains(response, f'id="id_{field}"')
+            self.assertContains(form, f'id="id_{field}"')
+            self.assertNotContains(self.client.get(reverse("accounts:pemeriksaan")), f'id="id_{field}"')
 
-    def test_shows_biodata_tab(self):
+    def test_shows_the_inspector_from_info_profil(self):
         self.client.login(username="teknisi1", password="rahasia-123")
+        belum = "terlebih dahulu sebelum melakukan pemeriksaan."
+        self.assertContains(self.client.get(reverse("accounts:pemeriksaan")), belum)
+        profil(self.user, nama="BUDI SANTOSO")
         response = self.client.get(reverse("accounts:pemeriksaan"))
-        self.assertContains(response, '<nav aria-label="Breadcrumb"')
-        self.assertContains(response, "Biodata Pemeriksa")
-        self.assertContains(response, "Pemeriksaan")
-        self.assertNotContains(response, "JENIS PEMERIKSAAN")
+        self.assertContains(response, "BUDI SANTOSO")
+        self.assertNotContains(response, belum)
 
-    def _current_captcha(self):
+    def _kirim(self, ubah_kode=lambda kode: kode):
+        """Log in, open the form and post a complete inspection with its code."""
+        self.client.login(username="teknisi1", password="rahasia-123")
         self.client.get(reverse("accounts:pemeriksaan"))
-        return self.client.session["laporan_captcha"]
+        return self.client.post(reverse("accounts:pemeriksaan"), {
+            "captcha": ubah_kode(self.client.session["laporan_captcha"]), **_pemeriksaan_data(self.vehicle),
+        })
 
     def test_shows_captcha_code(self):
         self.client.login(username="teknisi1", password="rahasia-123")
         response = self.client.get(reverse("accounts:pemeriksaan"))
         self.assertContains(response, self.client.session["laporan_captcha"])
 
-    def test_post_valid_data_creates_laporan_and_redirects(self):
-        self.client.login(username="teknisi1", password="rahasia-123")
-        code = self._current_captcha()
-        foto = SimpleUploadedFile("foto.gif", TINY_GIF, content_type="image/gif")
-        response = self.client.post(reverse("accounts:pemeriksaan"), {
-            "nip": "199001012015031001",
-            "nama": "Budi Santoso",
-            "pangkat": "Penata Muda / III-a",
-            "jabatan": "Teknisi",
-            "satuan": _satuan("Satuan Kerja ABC").pk,
-            "foto": foto,
-            "captcha": code,
-            **_pemeriksaan_data(self.vehicle),
-        })
-        self.assertRedirects(response, reverse("accounts:pemeriksaan"))
-        self.assertEqual(Laporan.objects.count(), 1)
-        laporan = Laporan.objects.get()
-        self.assertEqual(laporan.nip, "199001012015031001")
-        self.assertEqual(laporan.nama, "Budi Santoso")
+    def test_post_valid_data_saves_and_redirects(self):
+        biodata = profil(self.user)
+        self.assertRedirects(self._kirim(), reverse("accounts:pemeriksaan"))
+        self.assertEqual(PemeriksaanGolonganB.objects.get().pemeriksa, biodata)
+        self.assertEqual(Laporan.objects.count(), 1)  # the profile itself, not a copy
 
-    def test_post_missing_field_shows_error_and_does_not_save(self):
-        self.client.login(username="teknisi1", password="rahasia-123")
-        code = self._current_captcha()
-        response = self.client.post(reverse("accounts:pemeriksaan"), {
-            "nip": "199001012015031001",
-            "nama": "",
-            "pangkat": "Penata Muda / III-a",
-            "jabatan": "Teknisi",
-            "satuan": _satuan("Satuan Kerja ABC").pk,
-            "captcha": code,
-            **_pemeriksaan_data(self.vehicle),
-        })
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(Laporan.objects.count(), 0)
+    def test_post_without_a_profile_does_not_save(self):
+        response = self._kirim()
+        self.assertContains(response, "terlebih dahulu sebelum melakukan pemeriksaan.")
+        self.assertEqual(response.context["pemeriksaan_form"].errors, {})  # nothing else is wrong
+        self.assertFalse(PemeriksaanGolonganB.objects.exists())
 
     def test_post_wrong_captcha_shows_error_and_does_not_save(self):
-        self.client.login(username="teknisi1", password="rahasia-123")
-        code = self._current_captcha()
-        wrong_code = "ZZZZZZ" if code != "ZZZZZZ" else "YYYYYY"
-        foto = SimpleUploadedFile("foto.gif", TINY_GIF, content_type="image/gif")
-        response = self.client.post(reverse("accounts:pemeriksaan"), {
-            "nip": "199001012015031001",
-            "nama": "Budi Santoso",
-            "pangkat": "Penata Muda / III-a",
-            "jabatan": "Teknisi",
-            "satuan": _satuan("Satuan Kerja ABC").pk,
-            "foto": foto,
-            "captcha": wrong_code,
-            **_pemeriksaan_data(self.vehicle),
-        })
-        self.assertEqual(response.status_code, 200)
+        profil(self.user)
+        response = self._kirim(lambda kode: "ZZZZZZ" if kode != "ZZZZZZ" else "YYYYYY")
         self.assertContains(response, "Kode keamanan tidak sesuai.")
-        self.assertEqual(Laporan.objects.count(), 0)
+        self.assertFalse(PemeriksaanGolonganB.objects.exists())
 
     def test_captcha_is_case_insensitive(self):
-        self.client.login(username="teknisi1", password="rahasia-123")
-        code = self._current_captcha()
-        foto = SimpleUploadedFile("foto.gif", TINY_GIF, content_type="image/gif")
-        response = self.client.post(reverse("accounts:pemeriksaan"), {
-            "nip": "199001012015031001",
-            "nama": "Budi Santoso",
-            "pangkat": "Penata Muda / III-a",
-            "jabatan": "Teknisi",
-            "satuan": _satuan("Satuan Kerja ABC").pk,
-            "foto": foto,
-            "captcha": code.lower(),
-            **_pemeriksaan_data(self.vehicle),
-        })
-        self.assertRedirects(response, reverse("accounts:pemeriksaan"))
-        self.assertEqual(Laporan.objects.count(), 1)
+        profil(self.user)
+        self.assertRedirects(self._kirim(str.lower), reverse("accounts:pemeriksaan"))
+        self.assertEqual(PemeriksaanGolonganB.objects.count(), 1)
 
 
 class DashboardViewTests(TestCase):
@@ -585,19 +568,17 @@ class FormTambahViewTests(TestCase):
         response = self.client.get(reverse("accounts:form_tambah"))
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Form Tambah")
-        self.assertContains(response, '<nav aria-label="Breadcrumb"')
-        self.assertContains(response, "Tambah Kendaraan")
         self.assertContains(response, '<option value="B">Golongan "B"</option>')
         self.assertContains(response, '<option value="bermotor">Motor</option>')
         for kode, label in (("ranum", "RANUM"), ("diesel", "Kendaraan Diesel")):
             self.assertContains(response, f'type="radio" name="golongan" value="{kode}"')
             self.assertContains(response, label)
-        # Prefixed: they are posted together with the vehicle form, which has its own "foto".
-        for field in ("nip", "nama", "pangkat", "jabatan", "satuan", "foto"):
-            self.assertContains(response, f'id="id_penambah-{field}"')
-        self.assertContains(response, 'type="hidden" name="penambah-satuan"')
         self.assertContains(response, 'id="form-tambah-biodata"')
         self.assertContains(response, "&penambah=1&next=")
+        # Whoever adds it comes from Info Profil.
+        self.assertContains(response, "terlebih dahulu sebelum menambah data.")
+        profil(self.user, nama="SARI")
+        self.assertContains(self.client.get(reverse("accounts:form_tambah")), "SARI")
 
     def test_sidebar_brand_has_kemhan_logo(self):
         self.client.login(username="teknisi1", password="rahasia-123")
@@ -627,14 +608,14 @@ class HistoryPerbaikanMenuTests(TestCase):
         self.assertContains(self.client.get(reverse("accounts:history")), "<title>History — Harwat</title>", html=True)
         self.assertContains(self.client.get(reverse("accounts:perbaikan")), "<title>Form Perbaikan — Harwat</title>", html=True)
 
-    def test_perbaikan_has_biodata_and_perbaikan_tabs(self):
+    def test_perbaikan_shows_the_technician_from_info_profil(self):
         self.client.login(username="teknisi1", password="rahasia-123")
+        belum = "terlebih dahulu sebelum melakukan perbaikan."
+        self.assertContains(self.client.get(reverse("accounts:perbaikan")), belum)
+        profil(self.user, nama="ANDI TEKNISI")
         response = self.client.get(reverse("accounts:perbaikan"))
-        self.assertContains(response, '<nav aria-label="Breadcrumb"')
-        self.assertContains(response, "Biodata")
-        for field in ("nip", "nama", "pangkat", "jabatan", "satuan", "foto"):
-            self.assertContains(response, f'id="id_{field}"')
-        self.assertContains(response, "Lanjut")
+        self.assertContains(response, "ANDI TEKNISI")
+        self.assertNotContains(response, belum)
 
     def test_sidebar_order_perbaikan_then_history(self):
         self.client.login(username="teknisi1", password="rahasia-123")
@@ -649,19 +630,13 @@ class HistoryPerbaikanMenuTests(TestCase):
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class PemeriksaanGolonganBSaveTests(TestCase):
     def setUp(self):
-        akun("teknisi1", "tim_pemeriksaan")
+        self.biodata = profil(akun("teknisi1", "tim_pemeriksaan"))
         self.client.login(username="teknisi1", password="rahasia-123")
         self.vehicle = Vehicle.objects.create(nopol="B 9021 XY", merek="Hino Dutro")
 
     def _post(self, **overrides):
         self.client.get(reverse("accounts:pemeriksaan"))
         data = {
-            "nip": "199001012015031001",
-            "nama": "Budi Santoso",
-            "pangkat": "Kapten",
-            "jabatan": "Teknisi",
-            "satuan": _satuan("Satuan Kerja ABC").pk,
-            "foto": SimpleUploadedFile("foto.gif", TINY_GIF, content_type="image/gif"),
             "captcha": self.client.session["laporan_captcha"],
             **_pemeriksaan_data(self.vehicle),
         }
@@ -677,19 +652,15 @@ class PemeriksaanGolonganBSaveTests(TestCase):
         self.assertRedirects(response, reverse("accounts:pemeriksaan"))
         hasil = PemeriksaanGolonganB.objects.get()
         self.assertEqual(hasil.vehicle, self.vehicle)
-        self.assertEqual(hasil.pemeriksa, Laporan.objects.get())
+        self.assertEqual(hasil.pemeriksa, self.biodata)
         # The biodata remembers the account that saved it (for Laporan Tim).
         self.assertEqual(hasil.pemeriksa.akun.username, "teknisi1")
         self.assertEqual(
-            (hasil.pembagian_kelas, hasil.eselon_reparasi, hasil.macam_pemeriksaan, hasil.buku_jalan, hasil.kesatuan.nama),
-            ("2", "3", "tehnis", "ada", "Yonif Mekanis 202/TM"),
+            (hasil.pembagian_kelas, hasil.eselon_reparasi, hasil.macam_pemeriksaan, hasil.kesimpulan, hasil.kesatuan.nama),
+            ("2", "3", "tehnis", "siap_pakai", "Yonif Mekanis 202/TM"),
         )
         self.assertEqual((hasil.ban_1, hasil.ban_2, hasil.ban_8), (90, None, 40))
         self.assertIn("Ban 1 90%, 8 40%", hasil.ringkasan())
-        self.assertEqual(
-            (hasil.pembagian_kelas, hasil.eselon_reparasi, hasil.macam_pemeriksaan, hasil.buku_jalan, hasil.kesatuan.nama),
-            ("2", "3", "tehnis", "ada", "Yonif Mekanis 202/TM"),
-        )
         self.assertEqual(hasil.items.count(), 40)
         motor = hasil.items.get(nomor=1)
         self.assertEqual((motor.nama_alat, motor.kondisi, motor.jumlah, motor.keterangan), ("Motor", "RB", 2, "Bocor oli"))
@@ -701,7 +672,6 @@ class PemeriksaanGolonganBSaveTests(TestCase):
         response = self._post(alat_17_kondisi="")
         self.assertEqual(response.status_code, 200)
         self.assertContains(response, "Kondisi 17. Ban Depan belum dipilih.")
-        self.assertEqual(Laporan.objects.count(), 0)
         self.assertEqual(PemeriksaanGolonganB.objects.count(), 0)
 
     def test_without_scanned_vehicle_is_rejected(self):
@@ -711,12 +681,13 @@ class PemeriksaanGolonganBSaveTests(TestCase):
 
     def test_vehicle_outside_golongan_b_is_rejected(self):
         Vehicle.objects.filter(pk=self.vehicle.pk).update(group_kendaraan="X")
-        self._post()
+        response = self._post()
+        self.assertEqual(set(response.context["pemeriksaan_form"].errors), {"vehicle"})
         self.assertEqual(PemeriksaanGolonganB.objects.count(), 0)
 
     def test_vehicle_with_inspection_cannot_be_deleted(self):
         self._post()
-        response = self.client.post(reverse("fleet:vehicle_delete", args=[self.vehicle.uuid]), kode_hapus(self.client, f"kendaraan:{self.vehicle.uuid}"), follow=True)
+        response = _hapus_sebagai_superuser(self.client, self.vehicle)
         self.assertTrue(Vehicle.objects.filter(pk=self.vehicle.pk).exists())
         self.assertContains(response, "tidak bisa dihapus karena sudah punya data pemeriksaan")
 
@@ -884,14 +855,12 @@ class PerbaikanScanTests(HistoryScanTests):
 class PerbaikanSaveTests(HistoryScanTests):
     """Reuses HistoryScanTests' setup and _inspection helper."""
 
+    def setUp(self):
+        super().setUp()
+        self.biodata = profil(User.objects.get(username="teknisi1"), nama="Andi Teknisi", pangkat="Serka")
+
     def _post(self, **fields):
-        data = {
-            "nip": "2", "nama": "Andi Teknisi", "pangkat": "Serka", "jabatan": "Mekanik", "satuan": _satuan("Bengkel").pk,
-            "foto": SimpleUploadedFile("teknisi.gif", TINY_GIF, content_type="image/gif"),
-            "vehicle": self.vehicle.uuid,
-        }
-        data.update(fields)
-        return self.client.post(reverse("accounts:perbaikan"), data)
+        return self.client.post(reverse("accounts:perbaikan"), {"vehicle": self.vehicle.uuid, **fields})
 
     def _daftar(self):
         return self.client.get(reverse("accounts:perbaikan_kendaraan"), {"nopol": "B 9021 XY"})
@@ -919,8 +888,7 @@ class PerbaikanSaveTests(HistoryScanTests):
         self.assertRedirects(response, reverse("accounts:perbaikan") + "?nopol=B+9021+XY")
         perbaikan = PerbaikanGolonganB.objects.get()
         self.assertEqual((perbaikan.item, perbaikan.kondisi, perbaikan.jumlah), (motor, "B", 1))
-        self.assertEqual(perbaikan.teknisi.nama, "Andi Teknisi")
-        self.assertIsNotNone(perbaikan.teknisi.akun)
+        self.assertEqual(perbaikan.teknisi, self.biodata)
         self.assertTrue(perbaikan.foto.name.startswith("perbaikan/"))
         daftar = self._daftar()
         self.assertContains(daftar, "Item yang Harus Diperbaiki (1)")
@@ -938,7 +906,7 @@ class PerbaikanSaveTests(HistoryScanTests):
         self._post(**{f"perbaikan_{motor.pk}_aktif": "1", f"perbaikan_{motor.pk}_kondisi": "RR"})
         daftar = self._daftar()
         self.assertContains(daftar, "1. Alat 1")
-        self.assertContains(daftar, "masih rusak ringan")
+        self.assertContains(daftar, "masih perlu servis")
 
     def test_inactive_items_are_ignored_and_one_is_required(self):
         hasil = self._inspection(rusak_berat=1)
@@ -953,13 +921,19 @@ class PerbaikanSaveTests(HistoryScanTests):
         response = self._post(**{f"perbaikan_{motor.pk}_aktif": "1"})
         self.assertContains(response, "Kondisi perbaikan 1. Alat 1 belum dipilih.")
         self.assertEqual(PerbaikanGolonganB.objects.count(), 0)
-        self.assertEqual(Laporan.objects.filter(nama="Andi Teknisi").count(), 0)
+
+    def test_without_a_profile_saves_nothing(self):
+        motor = self._inspection(rusak_berat=1).items.get(nomor=1)
+        self.biodata.delete()
+        response = self._post(**{f"perbaikan_{motor.pk}_aktif": "1", f"perbaikan_{motor.pk}_kondisi": "B"})
+        self.assertContains(response, "Isi biodata di Info Profil terlebih dahulu.")
+        self.assertEqual(PerbaikanGolonganB.objects.count(), 0)
 
     def test_item_not_needing_repair_cannot_be_posted(self):
         hasil = self._inspection(rusak_berat=0)
         good = hasil.items.get(nomor=1)
         response = self._post(**{f"perbaikan_{good.pk}_aktif": "1", f"perbaikan_{good.pk}_kondisi": "B"})
-        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, "1. Alat 1: kondisinya sudah Baik/Ada, tidak perlu diperbaiki.")
         self.assertEqual(PerbaikanGolonganB.objects.count(), 0)
 
 
@@ -999,7 +973,10 @@ class UserDeleteTests(TestCase):
         url = reverse("accounts:user_delete", args=[self.target.publik.uuid])
         self.assertContains(self.client.get(url), "Yakin ingin menghapus user")
         self.assertTrue(User.objects.filter(pk=self.target.pk).exists())
-        response = self.client.post(url)
+        # Without the code of the dialog nothing is deleted.
+        self.assertContains(self.client.post(url, {"captcha": "salah"}, follow=True), "Kode verifikasi salah.")
+        self.assertTrue(User.objects.filter(pk=self.target.pk).exists())
+        response = self.client.post(url, kode_hapus_user(self.client, self.target))
         self.assertRedirects(response, reverse("accounts:pengaturan"))
         self.assertFalse(User.objects.filter(pk=self.target.pk).exists())
 
@@ -1009,12 +986,14 @@ class UserDeleteTests(TestCase):
         self.assertContains(response, "User root tidak bisa dihapus.")
 
     def test_cannot_delete_own_account(self):
-        self.client.post(reverse("accounts:user_delete", args=[self.admin.publik.uuid]))
+        response = self.client.post(reverse("accounts:user_delete", args=[self.admin.publik.uuid]), follow=True)
         self.assertTrue(User.objects.filter(pk=self.admin.pk).exists())
+        self.assertContains(response, "User operator tidak bisa dihapus.")
 
     def test_requires_login(self):
         self.client.logout()
-        self.client.post(reverse("accounts:user_delete", args=[self.target.publik.uuid]))
+        url = reverse("accounts:user_delete", args=[self.target.publik.uuid])
+        self.assertRedirects(self.client.post(url), f"{reverse('accounts:login')}?next={url}")
         self.assertTrue(User.objects.filter(pk=self.target.pk).exists())
 
 
@@ -1029,48 +1008,34 @@ class MenuAccessTests(TestCase):
         self.client.login(username=keanggotaan, password="rahasia-123")
         return user
 
-    def _sidebar_menus(self, response):
-        content = response.content.decode()
-        names = {
-            "dashboard": "accounts:dashboard", "armada": "fleet:vehicle_list",
-            "pemeriksaan": "accounts:pemeriksaan", "form_tambah": "accounts:form_tambah",
-            "history": "accounts:history", "perbaikan": "accounts:perbaikan",
-            "pengaturan": "accounts:pengaturan",
-        }
-        return {menu for menu, name in names.items() if f'<a href="{reverse(name)}" class=' in content}
-
-    def _check(self, keanggotaan, allowed, home):
-        self._login_as(keanggotaan)
-        response = self.client.get(reverse(home))
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(self._sidebar_menus(response), allowed)
+    def _check(self, keanggotaan, form):
+        """A Tim role starts on Info Profil and has its own form and History."""
+        user = self._login_as(keanggotaan)
+        profil(user)
+        home = reverse("accounts:info_profile")
+        response = self.client.get(home)
+        self.assertEqual(_menu_sidebar(response), {form, "accounts:history"})
         self.assertNotContains(response, "Jadwal")
+        for name in (form, "accounts:history"):
+            self.assertEqual(self.client.get(reverse(name)).status_code, 200, name)
         # Other menus redirect back home, even when typed as a URL.
-        for name in ("accounts:dashboard", "fleet:vehicle_list", "accounts:pengaturan",
-                     "accounts:pemeriksaan", "accounts:form_tambah", "accounts:perbaikan"):
-            if name != home:
-                response = self.client.get(reverse(name))
-                if name.split(":")[1] in ("pemeriksaan", "form_tambah", "perbaikan") and name.split(":")[1] in allowed:
-                    self.assertEqual(response.status_code, 200, name)
-                else:
-                    self.assertRedirects(response, reverse(home), msg_prefix=name)
-        self.assertEqual(self.client.get(reverse("accounts:history")).status_code, 200)
+        for name in {"accounts:dashboard", "fleet:vehicle_list", "accounts:pengaturan",
+                     "accounts:pemeriksaan", "accounts:form_tambah", "accounts:perbaikan"} - {form}:
+            self.assertRedirects(self.client.get(reverse(name)), home, msg_prefix=name)
 
     def test_tim_pemeriksaan(self):
-        self._check("tim_pemeriksaan", {"pemeriksaan", "history"}, "accounts:pemeriksaan")
+        self._check("tim_pemeriksaan", "accounts:pemeriksaan")
 
     def test_tim_penambahan_data(self):
-        self._check("tim_penambahan_data", {"form_tambah", "history"}, "accounts:form_tambah")
+        self._check("tim_penambahan_data", "accounts:form_tambah")
 
     def test_tim_perbaikan(self):
-        self._check("tim_perbaikan", {"perbaikan", "history"}, "accounts:perbaikan")
+        self._check("tim_perbaikan", "accounts:perbaikan")
 
-    def test_tim_login_lands_on_first_menu(self):
-        User.objects.create_user(username="p", password="rahasia-123").groups.add(
-            __import__("django.contrib.auth.models", fromlist=["Group"]).Group.objects.get(name="Tim Perbaikan")
-        )
+    def test_tim_login_lands_on_info_profil(self):
+        akun("p", "tim_perbaikan")
         response = self.client.post(reverse("accounts:login"), {"username": "p", "password": "rahasia-123"})
-        self.assertRedirects(response, reverse("accounts:perbaikan"))
+        self.assertRedirects(response, reverse("accounts:info_profile"))
 
     def test_scan_endpoints_follow_menu(self):
         self._login_as("tim_perbaikan")
@@ -1078,15 +1043,17 @@ class MenuAccessTests(TestCase):
         self.assertEqual(self.client.get(reverse("accounts:perbaikan_kendaraan"), {"nopol": "x"}).status_code, 200)
         self.assertEqual(self.client.get(reverse("fleet:vehicle_lookup"), {"nopol": "x"}).status_code, 302)
 
-    def test_admin_and_pimpinan_see_everything(self):
-        for keanggotaan in ("admin", "pimpinan"):
+    def test_admin_and_pimpinan_have_no_tim_forms(self):
+        for keanggotaan, menus in (
+            ("admin", {"accounts:dashboard", "accounts:history", "accounts:pengaturan"}),
+            ("pimpinan", {"accounts:dashboard", "accounts:history"}),
+        ):
             self.client.logout()
             self._login_as(keanggotaan)
-            response = self.client.get(reverse("accounts:dashboard"))
-            self.assertEqual(
-                self._sidebar_menus(response),
-                {"dashboard", "armada", "pemeriksaan", "form_tambah", "history", "perbaikan", "pengaturan"},
-            )
+            home = reverse("accounts:dashboard")
+            self.assertEqual(_menu_sidebar(self.client.get(home)), menus, keanggotaan)
+            for name in ("accounts:pemeriksaan", "accounts:form_tambah", "accounts:perbaikan", "fleet:vehicle_list"):
+                self.assertRedirects(self.client.get(reverse(name)), home, msg_prefix=f"{keanggotaan} {name}")
 
 
 class SidebarLogoutTests(TestCase):
@@ -1119,6 +1086,7 @@ def _bermotor_data(vehicle, **overrides):
         "ban_belakang_kiri": "",
         "ban_belakang_kanan": "60",
         "ban_cadangan": "100",
+        "kesimpulan": "siap_pakai",
     }
     for nomor in range(1, 63):
         data[f"alat_{nomor}_kondisi"] = "B"
@@ -1129,23 +1097,22 @@ def _bermotor_data(vehicle, **overrides):
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class PemeriksaanBermotorTests(TestCase):
     def setUp(self):
-        akun("teknisi1", "tim_pemeriksaan")
+        self.biodata = profil(akun("teknisi1", "tim_pemeriksaan"))
         self.client.login(username="teknisi1", password="rahasia-123")
         self.vehicle = Vehicle.objects.create(nopol="B 7777 KB", merek="Toyota Hilux", group_kendaraan="bermotor")
-
-    def _biodata(self, nama="Budi Santoso"):
-        return {
-            "nip": "1", "nama": nama, "pangkat": "Kapten", "jabatan": "Teknisi", "satuan": _satuan("ABC").pk,
-            "foto": SimpleUploadedFile("foto.gif", TINY_GIF, content_type="image/gif"),
-        }
 
     def _post_pemeriksaan(self, **overrides):
         self.client.get(reverse("accounts:pemeriksaan"))
         return self.client.post(reverse("accounts:pemeriksaan"), {
-            **self._biodata(),
             "captcha": self.client.session["laporan_captcha"],
             **_bermotor_data(self.vehicle, **overrides),
         })
+
+    def _sebagai_teknisi(self):
+        """Repairs are another role's: go on as a Tim Perbaikan member."""
+        teknisi = akun("teknisi2", "tim_perbaikan")
+        profil(teknisi, nama="Andi Teknisi")
+        self.client.force_login(teknisi)
 
     def test_page_has_bermotor_checklist(self):
         from accounts.pemeriksaan import KOMPONEN_BERMOTOR
@@ -1154,18 +1121,20 @@ class PemeriksaanBermotorTests(TestCase):
         response = self.client.get(reverse("accounts:pemeriksaan_checklist", args=["bermotor"]))
         for text in ("BBM, Buku Harian, Macam &amp; Tempat Pemeriksaan, Ban", 'name="bbm"', 'name="tempat_pemeriksaan"',
                      'name="ukuran_ban"', 'name="ban_depan_kiri" min="0" max="100"', 'name="ban_cadangan"',
-                     'name="buku_harian" value="ada"', "1.</span> Mesin / Tune Up / Over Haul", "62.</span> Winch",
-                     'name="alat_62_kondisi" value="TA"', "Harus Diperbaiki", "Harus Diganti", "Tidak Ada"):
+                     'name="buku_harian" value="ada"', _judul_alat(1, "Mesin / Tune Up / Over Haul"), _judul_alat(62, "Winch"),
+                     'name="alat_62_kondisi" value="TA"', "Rusak Ringan", "Rusak Berat", "Tidak Ada"):
             self.assertContains(response, text)
 
     def test_saves_bermotor_inspection(self):
-        response = self._post_pemeriksaan(alat_1_kondisi="HP", alat_60_kondisi="TA", alat_1_keterangan="Tune up")
+        response = self._post_pemeriksaan(alat_1_kondisi="RR", alat_1_keterangan="Tune up",
+                                          alat_60_kondisi="TA", alat_60_keterangan="Hilang")
         self.assertRedirects(response, reverse("accounts:pemeriksaan"))
         hasil = PemeriksaanBermotor.objects.get()
+        self.assertEqual(hasil.pemeriksa, self.biodata)
         self.assertEqual((hasil.vehicle, hasil.bbm, hasil.buku_harian, hasil.macam_pemeriksaan, hasil.tempat_pemeriksaan),
                          (self.vehicle, "Solar", "ada", "tiba_tiba", "Bengkel 202"))
         self.assertEqual(hasil.items.count(), 62)
-        self.assertEqual(hasil.items.get(nomor=60).nama_alat, "Dongkrak")
+        self.assertEqual(hasil.items.get(nomor=60).nama_alat, "Tabung Pemadam")
         self.assertEqual(
             (hasil.ukuran_ban, hasil.ban_depan_kiri, hasil.ban_depan_kanan, hasil.ban_belakang_kiri,
              hasil.ban_belakang_kanan, hasil.ban_cadangan),
@@ -1177,37 +1146,43 @@ class PemeriksaanBermotorTests(TestCase):
         golongan_b = self.client.get(reverse("accounts:pemeriksaan_checklist", args=["B"])).content.decode()
         self.assertNotIn('name="alat_1_jml"', bermotor)
         self.assertIn('name="alat_1_jml"', golongan_b)
-        self._post_pemeriksaan(alat_1_kondisi="HP", alat_1_jml="5")
+        self._post_pemeriksaan(alat_1_kondisi="RR", alat_1_keterangan="Kasar", alat_1_jml="5")
         mesin = PemeriksaanBermotor.objects.get().items.get(nomor=1)
         self.assertFalse(hasattr(mesin, "jumlah"))
+        self._sebagai_teknisi()
         daftar = self.client.get(reverse("accounts:perbaikan_kendaraan"), {"nopol": "B 7777 KB"})
+        self.assertContains(daftar, f'name="perbaikan_{mesin.pk}_kondisi"')
         self.assertNotContains(daftar, f'name="perbaikan_{mesin.pk}_jml"')
         self.assertNotContains(daftar, "Jumlah")
 
     def test_tyre_percent_above_100_is_rejected(self):
-        self._post_pemeriksaan(ban_cadangan="120")
+        response = self._post_pemeriksaan(ban_cadangan="120")
+        self.assertEqual(set(response.context["pemeriksaan_form"].errors), {"ban_cadangan"})
         self.assertEqual(PemeriksaanBermotor.objects.count(), 0)
         self.assertEqual(PemeriksaanGolonganB.objects.count(), 0)
 
-    def test_golongan_b_kondisi_code_rejected_for_bermotor(self):
-        response = self._post_pemeriksaan(alat_5_kondisi="RR")
+    def test_old_motor_kondisi_code_is_rejected(self):
+        response = self._post_pemeriksaan(alat_5_kondisi="HP")  # Harus Diperbaiki, before RR / RB
         self.assertContains(response, "Kondisi 5. Noken As, Rocker Arm belum dipilih.")
         self.assertEqual(PemeriksaanBermotor.objects.count(), 0)
 
     def test_history_and_perbaikan_for_bermotor(self):
-        self._post_pemeriksaan(alat_1_kondisi="HP", alat_2_kondisi="HG", alat_60_kondisi="TA")
+        self._post_pemeriksaan(
+            alat_1_kondisi="RR", alat_1_keterangan="Kasar", alat_2_kondisi="RB", alat_2_keterangan="Retak",
+            alat_60_kondisi="TA", alat_60_keterangan="Hilang",
+        )
         history = self.client.get(reverse("accounts:history_kendaraan"), {"nopol": "B 7777 KB"})
-        for text in ("HP 1", "HG 1", "TA 1", "B 60", "Tiba-tiba · Buku harian ada · BBM Solar · Bengkel 202 · Ban 265/65 R17 Depan Kiri 80%, Depan Kanan 75%, Belakang Kanan 60%, Cadangan 100%",
+        for text in ("RR 1", "RB 1", "TA 1", "B 59", "Tiba-tiba · Buku harian ada · BBM Solar · Bengkel 202 · Ban 265/65 R17 Depan Kiri 80%, Depan Kanan 75%, Belakang Kanan 60%, Cadangan 100%",
                      "Perlu Perhatian (3)"):
             self.assertContains(history, text)
 
+        self._sebagai_teknisi()
         daftar = self.client.get(reverse("accounts:perbaikan_kendaraan"), {"nopol": "B 7777 KB"})
         self.assertContains(daftar, "Item yang Harus Diperbaiki (3)")
         mesin = PemeriksaanBermotor.objects.get().items.get(nomor=1)
-        self.assertContains(daftar, f'name="perbaikan_{mesin.pk}_kondisi" value="HG"')
+        self.assertContains(daftar, f'name="perbaikan_{mesin.pk}_kondisi" value="RB"')
 
         response = self.client.post(reverse("accounts:perbaikan"), {
-            **self._biodata("Andi Teknisi"),
             "vehicle": self.vehicle.uuid,
             f"perbaikan_{mesin.pk}_aktif": "1",
             f"perbaikan_{mesin.pk}_kondisi": "B",
@@ -1221,22 +1196,10 @@ class PemeriksaanBermotorTests(TestCase):
 
     def test_vehicle_with_bermotor_inspection_cannot_be_deleted(self):
         self._post_pemeriksaan()
-        self.client.post(reverse("fleet:vehicle_delete", args=[self.vehicle.uuid]), kode_hapus(self.client, f"kendaraan:{self.vehicle.uuid}"))
+        response = _hapus_sebagai_superuser(self.client, self.vehicle)
         self.assertTrue(Vehicle.objects.filter(pk=self.vehicle.pk).exists())
+        self.assertContains(response, "tidak bisa dihapus karena sudah punya data pemeriksaan")
 
-
-
-class BreadcrumbTests(TestCase):
-    def test_starts_at_biodata_without_home(self):
-        User.objects.create_user(username="u", password="rahasia-123")
-        self.client.login(username="u", password="rahasia-123")
-        for name, first in (("accounts:pemeriksaan", "Biodata Pemeriksa"), ("accounts:form_tambah", "Biodata Pemeriksa"),
-                            ("accounts:perbaikan", "Biodata Pemeriksa")):
-            content = self.client.get(reverse(name)).content.decode()
-            crumb = content[content.index('<nav aria-label="Breadcrumb"'):content.index("</nav>", content.index('<nav aria-label="Breadcrumb"'))]
-            self.assertNotIn("Home", crumb)
-            self.assertEqual(crumb.count("<li"), 3)
-            self.assertIn(first, crumb)
 
 
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
@@ -1267,7 +1230,7 @@ class FormTambahKendaraanModalTests(TestCase):
         page = self.client.get(reverse("accounts:form_tambah"))
         self.assertContains(page, "Kendaraan B 5 X berhasil ditambahkan.")
         # Still no access to the Armada list itself.
-        self.assertRedirects(self.client.get(reverse("fleet:vehicle_list")), reverse("accounts:form_tambah"))
+        self.assertRedirects(self.client.get(reverse("fleet:vehicle_list")), reverse("accounts:info_profile"))
 
     def test_unsafe_next_is_ignored(self):
         url = reverse("fleet:vehicle_create") + "?group=B&next=https://evil.example/"
@@ -1278,13 +1241,16 @@ class FormTambahKendaraanModalTests(TestCase):
 
 class CssCacheBustingTests(TestCase):
     def test_stylesheet_url_carries_build_version(self):
-        import os
-
         from django.contrib.staticfiles import finders
-        User.objects.create_user(username="u", password="rahasia-123")
-        self.client.login(username="u", password="rahasia-123")
-        version = int(os.path.getmtime(finders.find("dist/output.css")))
-        self.assertContains(self.client.get(reverse("accounts:dashboard")), f"dist/output.css?v={version}")
+        self.client.force_login(akun("u", "pimpinan"))
+        # A stand-in: the real one exists only after scripts/build-css.sh.
+        with tempfile.NamedTemporaryFile(suffix=".css") as css:
+            os.utime(css.name, (1790000000, 1790000000))
+            asli = finders.find
+            with mock.patch("accounts.context_processors.finders.find",
+                            side_effect=lambda path, *a, **kw: css.name if path == "dist/output.css" else asli(path, *a, **kw)):
+                response = self.client.get(reverse("accounts:dashboard"))
+        self.assertContains(response, "dist/output.css?v=1790000000")
 
 
 
@@ -1339,25 +1305,28 @@ class KetuaTimHierarchyTests(TestCase):
         ketua_node = _buat_ketua()
         self._post("t1", "tim_perbaikan", ketua_node)
         member = User.objects.get(username="t1")
-        self.client.post(reverse("accounts:user_delete", args=[ketua_node.user.publik.uuid]))
+        url_ketua = reverse("accounts:user_delete", args=[ketua_node.user.publik.uuid])
+        response = self.client.post(url_ketua, follow=True)
+        self.assertContains(response, "Ketua Tim ketua1 masih punya anggota.")
         self.assertTrue(User.objects.filter(pk=ketua_node.user.pk).exists())
 
-        self.client.post(reverse("accounts:user_delete", args=[member.publik.uuid]))
+        self.client.post(reverse("accounts:user_delete", args=[member.publik.uuid]), kode_hapus_user(self.client, member))
         self.assertFalse(User.objects.filter(pk=member.pk).exists())
         ketua_node = Anggota.objects.get(pk=ketua_node.pk)
         self.assertEqual(ketua_node.numchild, 0)
-        self.client.post(reverse("accounts:user_delete", args=[ketua_node.user.publik.uuid]))
+        self.client.post(url_ketua, kode_hapus_user(self.client, ketua_node.user))
         self.assertFalse(Anggota.objects.exists())
 
-    def test_ketua_tim_sees_all_team_menus(self):
-        from django.contrib.auth.models import Group
-        user = User.objects.create_user(username="k", password="rahasia-123")
-        user.groups.add(Group.objects.get(name="Ketua Tim"))
-        self.client.login(username="k", password="rahasia-123")
-        response = self.client.get(reverse("accounts:pemeriksaan"))
-        for name in ("accounts:pemeriksaan", "accounts:form_tambah", "accounts:perbaikan", "accounts:history"):
-            self.assertContains(response, f'<a href="{reverse(name)}" class=')
-        self.assertNotContains(response, f'<a href="{reverse("accounts:pengaturan")}" class=')
+    def test_ketua_tim_watches_the_team_without_its_forms(self):
+        user = akun("k", "ketua_tim")
+        profil(user)
+        self.client.force_login(user)
+        response = self.client.get(reverse("accounts:dashboard"))
+        self.assertEqual(_menu_sidebar(response), {"accounts:dashboard", "accounts:history"})
+        for name in ("accounts:anggota_tim", "accounts:laporan_tim"):
+            self.assertContains(response, f'<a href="{reverse(name)}"')
+        for name in ("accounts:pemeriksaan", "accounts:form_tambah", "accounts:perbaikan", "accounts:pengaturan"):
+            self.assertRedirects(self.client.get(reverse(name)), reverse("accounts:info_profile"), msg_prefix=name)
 
 
 class UserEditTests(TestCase):
@@ -1627,6 +1596,7 @@ def _diesel_data(vehicle, **overrides):
         "buku_pemeliharaan": "ada",
         "kondisi_ranmor": "jalan",
         "macam_pemeriksaan": "tehnis",
+        "kesimpulan": "siap_pakai",
     }
     for nomor in range(1, 142):
         data[f"alat_{nomor}_kondisi"] = "B"
@@ -1637,20 +1607,20 @@ def _diesel_data(vehicle, **overrides):
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class PemeriksaanDieselTests(TestCase):
     def setUp(self):
-        akun("teknisi1", "tim_pemeriksaan")
+        self.biodata = profil(akun("teknisi1", "tim_pemeriksaan"))
         self.client.login(username="teknisi1", password="rahasia-123")
         self.vehicle = Vehicle.objects.create(nopol="B 3333 DD", merek="Isuzu Elf", group_kendaraan="diesel")
 
-    def _biodata(self, nama="Budi Santoso"):
-        return {
-            "nip": "1", "nama": nama, "pangkat": "Kapten", "jabatan": "Teknisi", "satuan": _satuan("ABC").pk,
-            "foto": SimpleUploadedFile("foto.gif", TINY_GIF, content_type="image/gif"),
-        }
+    def _sebagai_teknisi(self):
+        """Repairs are another role's: go on as a Tim Perbaikan member."""
+        teknisi = akun("teknisi2", "tim_perbaikan")
+        profil(teknisi, nama="Andi Teknisi")
+        self.client.force_login(teknisi)
 
     def _post(self, **overrides):
         self.client.get(reverse("accounts:pemeriksaan"))
         return self.client.post(reverse("accounts:pemeriksaan"), {
-            **self._biodata(), "captcha": self.client.session["laporan_captcha"],
+            "captcha": self.client.session["laporan_captcha"],
             **_diesel_data(self.vehicle, **overrides),
         })
 
@@ -1663,7 +1633,7 @@ class PemeriksaanDieselTests(TestCase):
                      'name="km_berfungsi" value="ya"', 'name="jam_mesin_berfungsi" value="tidak"',
                      'name="buku_pemeliharaan" value="ada"', 'name="kondisi_ranmor" value="jalan"',
                      "I. Power Plant", "A. Engine System", "V. Frame, Suspension, Body, Cab and Hood",
-                     "1.</span> Block Mesin", "18.</span> Jok Depan Ki/Ka",
+                     _judul_alat(1, "Block Mesin"), _judul_alat(18, "Jok Depan Ki/Ka"),
                      'name="alat_1_sat"', 'name="alat_1_riil"', 'name="alat_1_nyata"',
                      'name="alat_141_kondisi" value="ADA"', 'name="alat_141_kondisi" value="TA"',
                      'name="alat_141_keterangan"', 'name="alat_141_foto"'):
@@ -1673,10 +1643,11 @@ class PemeriksaanDieselTests(TestCase):
 
     def test_saves_diesel_inspection(self):
         response = self._post(alat_1_kondisi="RB", alat_1_sat="bh", alat_1_riil="1", alat_1_nyata="0",
-                              alat_2_kondisi="ADA", alat_3_kondisi="TA")
+                              alat_1_keterangan="Retak", alat_2_kondisi="ADA", alat_3_kondisi="TA", alat_3_keterangan="Hilang")
         self.assertRedirects(response, reverse("accounts:pemeriksaan"))
         from accounts.models import PemeriksaanDiesel
         hasil = PemeriksaanDiesel.objects.get()
+        self.assertEqual(hasil.pemeriksa, self.biodata)
         self.assertEqual(hasil.items.count(), 141)
         block = hasil.items.get(nomor=1)
         self.assertEqual((block.nama_alat, block.kondisi, block.satuan, block.jumlah_riil, block.jumlah_nyata),
@@ -1690,12 +1661,14 @@ class PemeriksaanDieselTests(TestCase):
 
     def test_header_choices_are_required(self):
         response = self._post(kondisi_ranmor="")
-        self.assertEqual(response.status_code, 200)
+        self.assertEqual(set(response.context["pemeriksaan_form"].errors), {"kondisi_ranmor"})
         from accounts.models import PemeriksaanDiesel
         self.assertEqual(PemeriksaanDiesel.objects.count(), 0)
 
     def test_perbaikan_and_history_for_diesel(self):
-        self._post(alat_1_kondisi="RB", alat_2_kondisi="ADA", alat_3_kondisi="TA", alat_4_kondisi="RR")
+        self._post(alat_1_kondisi="RB", alat_1_keterangan="Retak", alat_2_kondisi="ADA",
+                   alat_3_kondisi="TA", alat_3_keterangan="Hilang", alat_4_kondisi="RR", alat_4_keterangan="Bengkok")
+        self._sebagai_teknisi()
         daftar = self.client.get(reverse("accounts:perbaikan_kendaraan"), {"nopol": "B 3333 DD"})
         # RB, TA and RR need repair; B and ADA don't.
         self.assertContains(daftar, "Item yang Harus Diperbaiki (3)")
@@ -1707,16 +1680,17 @@ class PemeriksaanDieselTests(TestCase):
         from accounts.models import PemeriksaanDiesel
         block = PemeriksaanDiesel.objects.get().items.get(nomor=1)
         self.client.post(reverse("accounts:perbaikan"), {
-            **self._biodata("Andi"), "vehicle": self.vehicle.uuid,
-            f"perbaikan_{block.pk}_aktif": "1", f"perbaikan_{block.pk}_kondisi": "ADA",
+            "vehicle": self.vehicle.uuid,
+            f"perbaikan_{block.pk}_aktif": "1", f"perbaikan_{block.pk}_kondisi": "B",
         })
         daftar = self.client.get(reverse("accounts:perbaikan_kendaraan"), {"nopol": "B 3333 DD"})
         self.assertContains(daftar, "Item yang Harus Diperbaiki (2)")
 
     def test_vehicle_with_diesel_inspection_cannot_be_deleted(self):
         self._post()
-        self.client.post(reverse("fleet:vehicle_delete", args=[self.vehicle.uuid]), kode_hapus(self.client, f"kendaraan:{self.vehicle.uuid}"))
+        response = _hapus_sebagai_superuser(self.client, self.vehicle)
         self.assertTrue(Vehicle.objects.filter(pk=self.vehicle.pk).exists())
+        self.assertContains(response, "tidak bisa dihapus karena sudah punya data pemeriksaan")
 
 
 
@@ -1844,20 +1818,18 @@ class SatuanDipakaiTests(TestCase):
 
     def test_biodata_satuan_is_a_choice_from_the_satuan_table(self):
         kodim = _satuan("Kodim 0507")
-        response = self.client.get(reverse("accounts:pemeriksaan"))
+        response = self.client.get(reverse("accounts:info_profile_edit"))
         self.assertContains(response, 'x-data="autocomplete(\'opsi-satuan\'')
         self.assertContains(response, 'type="hidden" name="satuan"')
         self.assertContains(response, f'{{"v": {kodim.pk}, "l": "Kodim 0507"}}')
-        for name in ("accounts:form_tambah", "accounts:perbaikan"):
-            self.assertContains(self.client.get(reverse(name)), f'{{"v": {kodim.pk}, "l": "Kodim 0507"}}')
 
     def test_unregistered_satuan_is_explained_under_the_field(self):
-        response = self.client.get(reverse("accounts:pemeriksaan"))
+        response = self.client.get(reverse("accounts:info_profile_edit"))
         self.assertContains(response, 'x-text="pesanBelumTerdaftar"')
         self.assertContains(response, "satuan ini belum terdaftar.")
 
     def test_hint_when_no_satuan_yet(self):
-        self.assertContains(self.client.get(reverse("accounts:pemeriksaan")), "Belum ada data satuan.")
+        self.assertContains(self.client.get(reverse("accounts:info_profile_edit")), "Belum ada data satuan.")
 
     def test_kesatuan_choices_in_golongan_b_checklist(self):
         yonif = _satuan("Yonif 202")
@@ -1953,7 +1925,7 @@ class LaporanMenuTests(TestCase):
         user = User.objects.create_user(username="t", password="rahasia-123")
         user.groups.add(Group.objects.get(name="Tim Pemeriksaan"))
         self.client.login(username="t", password="rahasia-123")
-        self.assertRedirects(self.client.get(reverse("accounts:laporan_perbaikan")), reverse("accounts:pemeriksaan"))
+        self.assertRedirects(self.client.get(reverse("accounts:laporan_perbaikan")), reverse("accounts:info_profile"))
 
 
 class DashboardGrafikTests(TestCase):
