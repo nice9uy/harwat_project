@@ -1,6 +1,7 @@
 """The API follows the web's rules (password change, blacklist, maintenance),
 attacks are logged whatever they carry, and no table grows without end."""
 import datetime
+import time
 from unittest import mock
 
 from django.conf import settings
@@ -28,8 +29,22 @@ class _Api(TransactionTestCase):
         self.addCleanup(keamanan.segarkan_blokir)
         self.addCleanup(keamanan.lupakan_pemeliharaan)
         self.bos = User.objects.create_superuser("bos", password="rahasia-123")
+        # Not through /auth/login: all tests of a run share its limit of tries per second.
+        self.token = self._sebagai_dict(
+            create_token_pair(self.bos, secret=settings.SECRET_KEY, method="pwd", claims=keamanan.klaim_token(self.bos)))
+
+    def _sebagai_dict(self, pasangan):
+        return {"access_token": pasangan.access_token, "refresh_token": pasangan.refresh_token}
+
+    def _login(self, username, password):
+        """The API's answer to this login, tried again when other tests used up that limit."""
         with TestClient(api) as c:
-            self.token = c.post("/auth/login", json={"username": "bos", "password": "rahasia-123"}).json()
+            for _ in range(10):
+                jawaban = c.post("/auth/login", json={"username": username, "password": password})
+                if jawaban.status_code != 429:
+                    break
+                time.sleep(0.5)
+        return jawaban
 
     def _kepala(self, nama="access_token", **lain):
         return {"Authorization": f"Bearer {self.token[nama]}", **lain}
@@ -44,6 +59,11 @@ class _Api(TransactionTestCase):
 
 
 class TokenTests(_Api):
+    def test_the_token_of_a_login_opens_the_vehicles(self):
+        self.token = self._login("bos", "rahasia-123").json()
+        self.assertEqual(self._kendaraan(), 200)
+        self.assertEqual(self._perpanjang().status_code, 200)
+
     def test_a_new_password_ends_every_token(self):
         self.assertEqual(self._kendaraan(), 200)
         self.bos.set_password("sandi-baru-456")
@@ -64,13 +84,13 @@ class TokenTests(_Api):
 
     def test_one_from_before_this_rule_is_refused(self):
         lama = create_token_pair(self.bos, secret=settings.SECRET_KEY, method="pwd")
-        self.token = {"access_token": lama.access_token, "refresh_token": lama.refresh_token}
+        self.token = self._sebagai_dict(lama)
         self.assertEqual(self._kendaraan(), 403)
         self.assertEqual(self._perpanjang().status_code, 401)
 
     def test_a_username_with_a_nul_is_a_wrong_login(self):
-        with mock.patch("accounts.api.aauthenticate", side_effect=AssertionError("PostgreSQL refuses it")), TestClient(api) as c:
-            self.assertEqual(c.post("/auth/login", json={"username": "a\x00b", "password": "x"}).status_code, 401)
+        with mock.patch("accounts.api.aauthenticate", side_effect=AssertionError("PostgreSQL refuses it")):
+            self.assertEqual(self._login("a\x00b", "x").status_code, 401)
 
 
 class PintuApiTests(_Api):

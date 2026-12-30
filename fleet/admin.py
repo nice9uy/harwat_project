@@ -1,4 +1,5 @@
 from django.contrib import admin
+from django.db import transaction
 
 from .models import Jadwal, NonKendaraan, Servis, Vehicle, VehiclePhoto
 
@@ -15,6 +16,28 @@ class VehicleAdmin(admin.ModelAdmin):
     search_fields = ["nopol", "merek", "no_chasis", "no_mesin"]
     raw_id_fields = ["ditambahkan_oleh", "penambah"]
     inlines = [VehiclePhotoInline]
+
+    def get_readonly_fields(self, request, obj=None):
+        from accounts.golongan import punya_pemeriksaan  # accounts depends on fleet, not the other way round
+
+        # The status is worked out from the inspections and repairs; the group
+        # is locked once inspected, as in VehicleForm.
+        kunci = ["group_kendaraan"] if obj is not None and punya_pemeriksaan(obj) else []
+        return ["status", *kunci]
+
+    def save_model(self, request, obj, form, change):
+        from accounts.golongan import perbarui_status, punya_pemeriksaan
+
+        with transaction.atomic():
+            if change:
+                # Saving writes every column: under the row lock, what an
+                # inspection saved meanwhile is taken over, not put back.
+                kini = Vehicle.objects.select_for_update().get(pk=obj.pk)
+                obj.status = kini.status
+                if punya_pemeriksaan(kini):
+                    obj.group_kendaraan = kini.group_kendaraan
+            super().save_model(request, obj, form, change)
+            perbarui_status(obj)
 
 
 @admin.register(VehiclePhoto)

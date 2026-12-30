@@ -115,7 +115,7 @@ class VehicleApiCrudTests(TransactionTestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(Vehicle.objects.count(), 1)
 
-    def test_create_with_invalid_status_choice_returns_422(self):
+    def test_status_sent_with_a_new_vehicle_is_ignored(self):
         with TestClient(api) as client:
             response = client.post(
                 "/api/vehicles",
@@ -125,12 +125,14 @@ class VehicleApiCrudTests(TransactionTestCase):
                     "jenis": "mobil",
                     "merek": "Toyota Avanza",
                     "tahun": 2021,
-                    "status": "pisang",
+                    "status": "dalam_perbaikan",
                     "penanggung_jawab": "Siti Amalia",
                 },
             )
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(Vehicle.objects.count(), 0)
+        # Never inspected: Siap, whatever is sent.
+        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.json()["status"], "siap_pakai")
+        self.assertEqual(Vehicle.objects.get().status, "siap_pakai")
 
     def test_create_with_invalid_jenis_choice_returns_422(self):
         with TestClient(api) as client:

@@ -595,6 +595,20 @@ def _pemeriksaan_sama(lama, hasil, form):
     )
 
 
+def _kendaraan_berganti(vehicle, terkunci):
+    """Why an inspection of ``vehicle`` can't be saved after all, or "": it was
+    changed (``terkunci``: its row now, locked) while the photos were worked
+    on. Saved in the tables of another group, it would never count for the status."""
+    if terkunci is None:
+        return "Kendaraan ini sudah dihapus. Pemeriksaan tidak disimpan."
+    if golongan.kode_form(terkunci) != golongan.kode_form(vehicle):
+        return (
+            "Group kendaraan ini baru saja diganti. Pemeriksaan tidak disimpan. "
+            "Scan ulang QR Code untuk mengisi form yang sesuai."
+        )
+    return ""
+
+
 @login_required
 def laporan_view(request):
     laporan_user = Laporan.objects.filter(akun=request.user).order_by("-dibuat_pada").first()
@@ -632,26 +646,31 @@ def laporan_view(request):
                 # saved) must not record the inspection twice: the vehicle's
                 # row lock lets the second wait for the first, then see it.
                 # A corrected form is not a repeat, and is saved.
-                Vehicle.objects.select_for_update().filter(pk=hasil.vehicle_id).first()
-                terakhir = golongan_cfg.pemeriksaan_model.objects.filter(
-                    vehicle_id=hasil.vehicle_id, pemeriksa=laporan_user,
-                    dibuat_pada__gte=timezone.now() - datetime.timedelta(seconds=SIMPAN_GANDA_DETIK),
-                ).order_by("-dibuat_pada", "-id").first()
-                if terakhir is None or not _pemeriksaan_sama(terakhir, hasil, pemeriksaan_form):
-                    baru.append(hasil)
-                    hasil.save()
-                    for item in pemeriksaan_form.cleaned_items:
-                        fotos = item.pop("fotos")
-                        baru.append(golongan_cfg.item_model(
-                            pemeriksaan=hasil, **golongan_cfg.item_model.kolom_foto(fotos), **item,
-                        ))
-                        baru[-1].save()
-                # The dashboard's Siap / Rusak Ringan / Rusak Berat follow the inspection.
-                golongan.perbarui_status(hasil.vehicle)
-            DraftPemeriksaan.objects.filter(vehicle=hasil.vehicle, pemeriksa=request.user).delete()
-            request.session.pop("laporan_captcha", None)
-            messages.success(request, f"Pemeriksaan {hasil.vehicle.nopol} berhasil disimpan.")
-            return redirect("accounts:pemeriksaan")
+                terkunci = Vehicle.objects.select_for_update().filter(pk=hasil.vehicle_id).first()
+                galat = _kendaraan_berganti(vehicle, terkunci)
+                if not galat:
+                    terakhir = golongan_cfg.pemeriksaan_model.objects.filter(
+                        vehicle_id=hasil.vehicle_id, pemeriksa=laporan_user,
+                        dibuat_pada__gte=timezone.now() - datetime.timedelta(seconds=SIMPAN_GANDA_DETIK),
+                    ).order_by("-dibuat_pada", "-id").first()
+                    if terakhir is None or not _pemeriksaan_sama(terakhir, hasil, pemeriksaan_form):
+                        baru.append(hasil)
+                        hasil.save()
+                        for item in pemeriksaan_form.cleaned_items:
+                            fotos = item.pop("fotos")
+                            baru.append(golongan_cfg.item_model(
+                                pemeriksaan=hasil, **golongan_cfg.item_model.kolom_foto(fotos), **item,
+                            ))
+                            baru[-1].save()
+                    # The dashboard's Siap / Rusak Ringan / Rusak Berat follow the inspection.
+                    golongan.perbarui_status(hasil.vehicle)
+            if galat:
+                pemeriksaan_form.add_error(None, galat)
+            else:
+                DraftPemeriksaan.objects.filter(vehicle=hasil.vehicle, pemeriksa=request.user).delete()
+                request.session.pop("laporan_captcha", None)
+                messages.success(request, f"Pemeriksaan {hasil.vehicle.nopol} berhasil disimpan.")
+                return redirect("accounts:pemeriksaan")
 
     captcha_code = _new_captcha_code()
     request.session["laporan_captcha"] = captcha_code

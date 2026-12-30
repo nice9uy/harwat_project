@@ -21,20 +21,19 @@ access_auth = JWTAuthentication(secret=settings.SECRET_KEY)
 
 
 class VehicleWriteSerializer(Serializer):
+    # No status: it is worked out from the inspections and repairs
+    # (accounts.golongan.perbarui_status), so one sent along is ignored.
     nopol: str
     merek: str
     jenis: str = ""
     tahun: int | None = None
-    status: str = "siap_pakai"
     penanggung_jawab: str = ""
     no_chasis: str = ""
     no_mesin: str = ""
     group_kendaraan: str = "B"
 
 
-class VehicleUpdateSerializer(Serializer):
-    # No status: it is worked out from the inspections and repairs
-    # (accounts.golongan.perbarui_status), so one sent along is ignored.
+class VehicleUpdateSerializer(Serializer):  # no status either
     nopol: str
     merek: str
     jenis: str = ""
@@ -47,6 +46,7 @@ class VehicleUpdateSerializer(Serializer):
 
 class VehicleSerializer(VehicleWriteSerializer):
     id: int = field(read_only=True)
+    status: str = field(read_only=True)
 
 
 class FleetSummaryResponse(Serializer):
