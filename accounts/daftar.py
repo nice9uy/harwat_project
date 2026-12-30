@@ -5,7 +5,7 @@ Profil). The account is made switched off; an Admin of that matra (or a
 superuser) switches it on under Aktivasi Ketua Tim (accounts.aktivasi).
 """
 from django.contrib.auth.models import User
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.shortcuts import render
 from django.views.decorators.http import require_http_methods
 
@@ -55,23 +55,30 @@ def daftar_form(request):
         catat_daftar(request)
         akun, biodata = _forms(matra, request.POST, request.FILES)
         if akun.is_valid() and biodata.is_valid():
-            with transaction.atomic():
-                user = User(username=akun.cleaned_data["username"], is_active=False)
-                user.set_password(akun.cleaned_data["password1"])
-                user.save()
-                terapkan_keanggotaan(user, roles.KETUA_TIM)
-                simpan_matra(user, roles.KETUA_TIM, matra)
-                simpan_satuan(user, biodata.cleaned_data["satuan"])
-                laporan = biodata.save(commit=False)
-                laporan.akun = user
-                laporan.foto = compress_photo(request.FILES["daftar-foto"])
-                laporan.save()
-                from .vpn_utils import generate_keypair
-                priv, pub = generate_keypair()
-                VpnPeer.objects.create(user=user, peer_name=user.username, private_key=priv, public_key=pub)
-            return render(request, "accounts/_daftar_selesai.html", {
-                "username": user.username, "matra_label": dict(roles.MATRA)[matra],
-            })
+            try:
+                with transaction.atomic():
+                    user = User(username=akun.cleaned_data["username"], is_active=False)
+                    user.set_password(akun.cleaned_data["password1"])
+                    user.save()
+                    terapkan_keanggotaan(user, roles.KETUA_TIM)
+                    simpan_matra(user, roles.KETUA_TIM, matra)
+                    simpan_satuan(user, biodata.cleaned_data["satuan"])
+                    laporan = biodata.save(commit=False)
+                    laporan.akun = user
+                    laporan.foto = compress_photo(request.FILES["daftar-foto"])
+                    laporan.save()
+                    from .vpn_utils import generate_keypair
+                    priv, pub = generate_keypair()
+                    VpnPeer.objects.create(user=user, peer_name=user.username, private_key=priv, public_key=pub)
+            except IntegrityError:
+                # Kirim sent twice: the name was free when the form checked it.
+                if not User.objects.filter(username__iexact=akun.cleaned_data["username"]).exists():
+                    raise
+                akun.add_error("username", "Nama pengguna ini sudah dipakai.")
+            else:
+                return render(request, "accounts/_daftar_selesai.html", {
+                    "username": user.username, "matra_label": dict(roles.MATRA)[matra],
+                })
     elif terkunci:
         # What was typed stays, but nothing is checked (not even whether the
         # username is taken: that is what the cap is for).

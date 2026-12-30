@@ -12,9 +12,9 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.core.management.color import no_style
-from django.db import connection, transaction
+from django.db import DatabaseError, connection, transaction
 from django.http import FileResponse, Http404
 from django.shortcuts import redirect, render
 from django.utils import timezone
@@ -51,7 +51,12 @@ def _salin_database(tujuan):
             salinan.close()
         return berkas
     berkas = tujuan.with_suffix(".json")
-    with open(berkas, "w", encoding="utf-8") as f:
+    with open(berkas, "w", encoding="utf-8") as f, transaction.atomic():
+        # One snapshot for every table: dumpdata reads them one by one, and a
+        # row saved meanwhile could point at one its table was read without,
+        # a backup that can't be restored.
+        with connection.cursor() as cursor:
+            cursor.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         call_command("dumpdata", "--natural-foreign", "--exclude", "contenttypes", "--exclude", "sessions", stdout=f)
     return berkas
 
@@ -73,8 +78,17 @@ def _nama_baru(jenis):
 def buat(jenis):
     """Make a backup now; ``jenis``: "database", or "lengkap" (or "otomatis",
     by Backup Otomatis) for a zip of the database and every uploaded photo.
-    Returns the file."""
+    Returns the file; a backup that fails leaves none behind."""
     nama = _nama_baru(jenis)
+    try:
+        return _buat(nama, jenis)
+    except BaseException:
+        for sisa in _dir().glob(f"{nama}.*"):
+            sisa.unlink(missing_ok=True)
+        raise
+
+
+def _buat(nama, jenis):
     database = _salin_database(_dir() / nama)
     if jenis == "database":
         return database
@@ -88,6 +102,9 @@ def buat(jenis):
     database.unlink()
     return arsip
 
+
+# What buat() raises when the disk, the storage or the database fails.
+GAGAL_BUAT = (OSError, sqlite3.Error, DatabaseError, CommandError)
 
 # Typed into the restore form before anything is replaced.
 KATA_PULIHKAN = "PULIHKAN"
@@ -243,7 +260,7 @@ def backup_buat(request):
         raise Http404
     try:
         berkas = buat(jenis)
-    except (OSError, sqlite3.Error) as galat:
+    except GAGAL_BUAT as galat:
         messages.error(request, f"Backup gagal dibuat: {galat}")
     else:
         messages.success(request, f"Backup {berkas.name} berhasil dibuat.")
@@ -321,7 +338,7 @@ def backup_pulihkan(request, nama):
         return redirect("accounts:backup")
     try:
         pengaman = buat("lengkap")
-    except (OSError, sqlite3.Error) as galat:
+    except GAGAL_BUAT as galat:
         messages.error(request, f"Pemulihan dibatalkan: backup pengaman gagal dibuat ({galat}).")
         return redirect("accounts:backup")
     try:

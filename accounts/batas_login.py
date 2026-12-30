@@ -34,8 +34,9 @@ def _kunci(request, username):
 
     # A container network's gateway stands for every visitor: locking it would
     # lock everyone out, so only the username counts then.
+    # Neither does an unknown address (the API reached without nginx).
     ip = ip_klien(request)
-    daftar = [] if alamat_bersama(ip) else [f"ip:{ip}"]
+    daftar = [] if not ip or alamat_bersama(ip) else [f"ip:{ip}"]
     if username:
         daftar.append(f"u:{username.strip().lower()[:150]}")
     return daftar

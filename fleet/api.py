@@ -3,7 +3,7 @@ from typing import Annotated
 from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.core.exceptions import ValidationError
-from django.db import IntegrityError
+from django.db import IntegrityError, transaction
 
 from django_bolt import BoltAPI
 from django_bolt.param_functions import Header
@@ -56,28 +56,44 @@ class FleetSummaryResponse(Serializer):
     due_soon: int
 
 
-async def _save_vehicle(obj):
+def _save_vehicle(obj):
     # Django's save() only enforces DB-level constraints (uniqueness, CHECKs).
     # It never runs `choices=` (or other) field validation - that only happens
     # via full_clean(), which the HTML form calls implicitly through
     # form.is_valid(). Call it explicitly here so the API rejects the same
-    # invalid input the form would. Django (as of this version) has no async
-    # afull_clean(), so run the sync method off-thread via sync_to_async.
+    # invalid input the form would.
     #
     # validate_unique=False: skip nopol's uniqueness check here so a
-    # duplicate nopol still falls through to asave() below and is reported
+    # duplicate nopol still falls through to save() below and is reported
     # as 409 via the IntegrityError branch (the existing, more specific
     # contract), rather than as a generic 422 from this branch.
     try:
-        await sync_to_async(obj.full_clean)(validate_unique=False)
+        obj.full_clean(validate_unique=False)
     except ValidationError as exc:
         raise HTTPException(status_code=422, detail=exc.message_dict)
     try:
-        await obj.asave()
+        with transaction.atomic():
+            obj.save()
     except IntegrityError as exc:
         if "nopol" in str(exc):
             raise HTTPException(status_code=409, detail="A vehicle with this nopol already exists")
         raise HTTPException(status_code=422, detail="Vehicle violates a database constraint")
+
+
+def _update_vehicle(obj):
+    from accounts.golongan import punya_pemeriksaan  # accounts depends on fleet, not the other way round
+
+    with transaction.atomic():
+        # Under the row lock an inspection or repair saved meanwhile is seen:
+        # its status is kept, and the group check below can't be outrun.
+        kini = Vehicle.objects.select_for_update().get(pk=obj.pk)
+        obj.status = kini.status
+        if obj.group_kendaraan is None:
+            obj.group_kendaraan = kini.group_kendaraan
+        # Locked once inspected, as in VehicleForm.
+        if obj.group_kendaraan != kini.group_kendaraan and punya_pemeriksaan(obj):
+            raise HTTPException(status_code=409, detail="Group of a vehicle with inspections can't be changed")
+        _save_vehicle(obj)
 
 
 @api.viewset("/api/vehicles")
@@ -106,18 +122,10 @@ class VehicleViewSet(ListMixin, RetrieveMixin, CreateMixin, UpdateMixin, Destroy
 
     async def perform_create(self, obj):
         await self._hanya_superuser()
-        await _save_vehicle(obj)
+        await sync_to_async(_save_vehicle)(obj)
 
     async def perform_update(self, obj):
-        from accounts.golongan import punya_pemeriksaan  # accounts depends on fleet, not the other way round
-
-        lama = await Vehicle.objects.values_list("group_kendaraan", flat=True).aget(pk=obj.pk)
-        if obj.group_kendaraan is None:
-            obj.group_kendaraan = lama
-        # Locked once inspected, as in VehicleForm.
-        if obj.group_kendaraan != lama and await sync_to_async(punya_pemeriksaan)(obj):
-            raise HTTPException(status_code=409, detail="Group of a vehicle with inspections can't be changed")
-        await _save_vehicle(obj)
+        await sync_to_async(_update_vehicle)(obj)
 
 
 @api.get("/api/fleet/summary", auth=[access_auth], guards=[IsAuthenticated()])

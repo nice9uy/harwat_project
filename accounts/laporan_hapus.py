@@ -8,7 +8,7 @@ import string
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.db import transaction
-from django.db.models import FileField
+from django.db.models import FileField, ProtectedError
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
@@ -111,11 +111,15 @@ def laporan_hapus(request, jenis, uid):
             return redirect(url_laporan)
         del request.session[session_key]
         berkas = _berkas(ikut)
-        with transaction.atomic():
-            for o in hapus:
-                o.delete()
-            if jenis != "penambahan":
-                golongan.perbarui_status(vehicle)
+        try:
+            with transaction.atomic():
+                for o in hapus:
+                    o.delete()
+                if jenis != "penambahan":
+                    golongan.perbarui_status(vehicle)
+        except ProtectedError:  # inspected or serviced after the check above
+            messages.error(request, f"Kendaraan {vehicle.nopol} {_halangan_penambahan(vehicle)}")
+            return redirect(url_laporan)
         # Rows cascade, but the photo files would otherwise stay in storage.
         for b in berkas:
             b.delete(save=False)

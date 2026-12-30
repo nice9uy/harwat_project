@@ -60,13 +60,22 @@ def _ubah(user, node, anggota, kode_list, tambah):
     """Add or remove forms on a row. On a Ketua Tim row it applies to the
     team: the setting kept on the Ketua Tim (new members start from it) and
     every member."""
+    ketua = node if node.is_root() else node.get_parent()
+    users = [user.pk, *(a.user_id for a in anggota)]
     with transaction.atomic():
-        for u, n in [(user, node), *((a.user, a) for a in anggota)]:
-            form = set(_form_user(u, n))
+        # The team's row lock: of two changes at once the second starts from the first's.
+        Anggota.objects.select_for_update().filter(pk=ketua.pk).first()
+        akses = dict(
+            AksesFormTambah.objects.filter(user__in=[ketua.user_id, *users]).values_list("user_id", "form")
+        )
+        baris = []
+        for pk in users:
+            form = set(_form(akses, pk, ketua.user_id))
             form = form | set(kode_list) if tambah else form - set(kode_list)
-            AksesFormTambah.objects.update_or_create(
-                user=u, defaults={"form": [kode for kode in SEMUA if kode in form]},
-            )
+            baris.append(AksesFormTambah(user_id=pk, form=[kode for kode in SEMUA if kode in form]))
+        AksesFormTambah.objects.bulk_create(
+            baris, update_conflicts=True, unique_fields=["user"], update_fields=["form"],
+        )
 
 
 def _kembali():

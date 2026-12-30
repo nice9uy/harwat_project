@@ -157,8 +157,15 @@ def vehicle_update(request, uid):
     next_url = _next_url(request)
     if request.method == "POST":
         form = VehicleForm(request.POST, request.FILES, instance=vehicle)
+        tersimpan = False
         if form.is_valid():
-            form.save()
+            try:
+                form.save()
+                tersimpan = True
+            except IntegrityError:
+                # Another vehicle took the No. Registrasi after the check.
+                form.add_error("nopol", "No. Registrasi ini sudah terdaftar.")
+        if tersimpan:
             if next_url:
                 messages.success(request, f"Kendaraan {vehicle.nopol} berhasil diperbarui.")
             target = next_url or _list_url(vehicle.group_kendaraan)

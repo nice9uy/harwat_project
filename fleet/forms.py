@@ -1,4 +1,5 @@
 from django import forms
+from django.db import transaction
 
 from .images import compress_photo
 from .models import Vehicle, VehiclePhoto
@@ -40,6 +41,15 @@ class MultipleImageField(forms.ImageField):
             return []
         files = data if isinstance(data, (list, tuple)) else [data]
         return [super(MultipleImageField, self).clean(f, initial) for f in files]
+
+
+def _kecilkan(upload):
+    """compress_photo(), or a form error for a photo cut short on its way
+    (Django's ImageField only looks at the start of the file)."""
+    try:
+        return compress_photo(upload)
+    except (OSError, SyntaxError, ValueError):  # what Pillow raises on broken files
+        raise forms.ValidationError(f"Foto {upload.name} rusak atau tidak bisa dibaca. Pilih foto lain.") from None
 
 
 class VehicleForm(forms.ModelForm):
@@ -148,7 +158,7 @@ class VehicleForm(forms.ModelForm):
             raise forms.ValidationError(f"Unggah minimal {MIN_FOTO} foto kendaraan (baru {len(files)}).")
         if len(files) > MAKS_FOTO:
             raise forms.ValidationError(f"Foto kendaraan maksimal {MAKS_FOTO} (terkirim {len(files)}).")
-        return files
+        return [_kecilkan(f) for f in files]
 
     def clean(self):
         cleaned = super().clean()
@@ -159,7 +169,7 @@ class VehicleForm(forms.ModelForm):
                 f = self.files.get(f"foto_{i}")
                 if f:
                     try:
-                        self._foto_per_sisi[i] = forms.ImageField().clean(f)
+                        self._foto_per_sisi[i] = _kecilkan(forms.ImageField().clean(f))
                     except forms.ValidationError as e:
                         self.add_error("foto", f"Foto {label}: {e.messages[0]}")
             # A side without a photo yet can't be left empty.
@@ -168,22 +178,36 @@ class VehicleForm(forms.ModelForm):
                 self.add_error("foto", f"Lengkapi foto: {', '.join(kurang)}.")
         return cleaned
 
+    @transaction.atomic
     def save(self, commit=True):
+        if commit and self.instance.pk:
+            self._ikuti_yang_tersimpan()
         vehicle = super().save(commit=commit)
-        if commit and self._foto_per_sisi:
-            lama = list(vehicle.fotos.all())
-            for i, f in sorted(self._foto_per_sisi.items()):
-                if i <= len(lama):
-                    lama[i - 1].image.delete(save=False)
-                    lama[i - 1].image = compress_photo(f)
-                    lama[i - 1].save()
-                else:
-                    VehiclePhoto.objects.create(vehicle=vehicle, image=compress_photo(f))
+        if not commit:
+            return vehicle
+        lama = list(vehicle.fotos.all())
+        diganti = []  # the files of replaced photos
+        for i, f in sorted(self._foto_per_sisi.items()):
+            foto = lama[i - 1] if i <= len(lama) else VehiclePhoto(vehicle=vehicle)
+            if foto.pk:
+                diganti.append(foto.image)
+            foto.image = f
+            foto.save()
         files = self.cleaned_data["foto"]
-        if commit and files:
-            for old in vehicle.fotos.all():
-                old.image.delete(save=False)
+        if files:
+            diganti += [foto.image for foto in lama]
             vehicle.fotos.all().delete()
             for f in files:
-                VehiclePhoto.objects.create(vehicle=vehicle, image=compress_photo(f))
+                VehiclePhoto.objects.create(vehicle=vehicle, image=f)
+        # Only once the new ones are in: a save that fails keeps the old photos.
+        transaction.on_commit(lambda: [image.delete(save=False) for image in diganti])
         return vehicle
+
+    def _ikuti_yang_tersimpan(self):
+        """Lock the vehicle's row and take over what may have changed since
+        the form read it: its status (saving every column would put the old
+        one back), and its group once an inspection was saved in it."""
+        kini = Vehicle.objects.select_for_update().get(pk=self.instance.pk)
+        self.instance.status = kini.status
+        if self.instance.group_kendaraan != kini.group_kendaraan and self._punya_pemeriksaan():
+            self.instance.group_kendaraan = kini.group_kendaraan

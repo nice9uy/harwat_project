@@ -2,6 +2,7 @@
 beyond use, with the reason and up to four photos. The vehicle becomes Rusak
 Berat (golongan.status_kendaraan) and shows on the dashboard's Rusak/Tidak
 Bisa Diperbaiki tab."""
+import datetime
 import uuid
 
 from django.contrib import messages
@@ -9,6 +10,7 @@ from django.contrib.auth.decorators import login_required
 from django.db import transaction
 from django.shortcuts import redirect, render
 from django.urls import reverse
+from django.utils import timezone
 from django.utils.http import urlencode
 
 from fleet.images import compress_photo
@@ -17,6 +19,10 @@ from fleet.models import Vehicle
 from . import golongan
 from .forms import clean_foto
 from .models import KendaraanRusak, Laporan
+
+
+# The same declaration again within this many seconds is the form sent twice.
+KIRIM_GANDA_DETIK = 120
 
 
 def _kendaraan(nilai):
@@ -42,11 +48,18 @@ def rusak_view(request):
             errors.append("Isi alasan / keterangan kerusakan.")
         fotos = clean_foto(request.FILES, "rusak_foto", "kerusakan", errors)
         if not errors:
+            # Shrunk before the transaction, as on Form Pemeriksaan.
+            fotos = [compress_photo(f) for f in fotos]
             with transaction.atomic():
-                KendaraanRusak.objects.create(
+                # The row lock makes a second send wait for the first and see it.
+                Vehicle.objects.select_for_update().filter(pk=vehicle.pk).first()
+                if not KendaraanRusak.objects.filter(
                     vehicle=vehicle, pelapor=laporan_user, alasan=alasan,
-                    **KendaraanRusak.kolom_foto([compress_photo(f) for f in fotos]),
-                )
+                    dibuat_pada__gte=timezone.now() - datetime.timedelta(seconds=KIRIM_GANDA_DETIK),
+                ).exists():
+                    KendaraanRusak.objects.create(
+                        vehicle=vehicle, pelapor=laporan_user, alasan=alasan, **KendaraanRusak.kolom_foto(fotos),
+                    )
                 golongan.perbarui_status(vehicle)
             messages.success(request, f"Kendaraan {vehicle.nopol} dinyatakan Rusak/Tidak Layak Pakai.")
             return redirect(f"{reverse('accounts:rusak')}?{urlencode({'nopol': vehicle.nopol})}")

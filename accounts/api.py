@@ -1,5 +1,6 @@
 from typing import Annotated
 
+from asgiref.sync import sync_to_async
 from django.conf import settings
 from django.contrib.auth import aauthenticate
 
@@ -21,6 +22,7 @@ api = BoltAPI()
 
 from django_bolt.param_functions import Cookie, Header  # noqa: E402
 
+from . import batas_login  # noqa: E402
 from .keamanan import tolak_bila_diblokir  # noqa: E402
 
 revocation_store = DjangoORMRevocation(model="accounts.RevokedToken")
@@ -42,15 +44,32 @@ class DetailResponse(Serializer):
     detail: str
 
 
-# Password guessing is slowed down: a few tries a second per address.
+def _permintaan_login(ip):
+    """The API login as the Django request accounts.batas_login works with."""
+    from django.http import HttpRequest
+
+    request = HttpRequest()
+    request.method, request.path = "POST", "/auth/login"
+    request.META["HTTP_X_REAL_IP"] = ip or ""
+    return request
+
+
+# Password guessing is slowed down (a few tries a second per address), and
+# locked out by the counts of the web login page (accounts.batas_login).
 @api.post("/auth/login", tags=["auth"])
 @rate_limit(rps=2, burst=10, key="ip")
 async def login(request, credentials: LoginCredentials, x_real_ip: Annotated[str | None, Header(alias="x-real-ip")] = None) -> TokenPairResponse:
     # These Bolt routes don't pass Django's middleware: the blacklist is checked here.
     await tolak_bila_diblokir(x_real_ip)
+    permintaan = _permintaan_login(x_real_ip)
+    menit = await sync_to_async(batas_login.mulai_percobaan)(permintaan, credentials.username)
+    if menit:
+        raise HTTPException(status_code=429, detail=f"Too many failed logins, try again in {menit} minutes")
     user = await aauthenticate(username=credentials.username, password=credentials.password)
     if user is None or not user.is_active:
+        await sync_to_async(batas_login.catat_gagal)(permintaan, credentials.username)
         raise HTTPException(status_code=401, detail="Invalid credentials")
+    await sync_to_async(batas_login.catat_berhasil)(permintaan, credentials.username)
     pair = create_token_pair(user, secret=settings.SECRET_KEY, method="pwd")
     return {
         "access_token": pair.access_token,
@@ -127,8 +146,6 @@ _lencana_kunci: dict[str, "asyncio.Lock"] = {}
 async def _lencana_bersama(matra):
     import asyncio
 
-    from asgiref.sync import sync_to_async
-
     from . import realtime
 
     kunci = _lencana_kunci.setdefault(matra, asyncio.Lock())
@@ -152,7 +169,6 @@ async def sse_aktivasi(
     sign-up, activation or deletion of a Ketua Tim."""
     import asyncio
 
-    from asgiref.sync import sync_to_async
     from django_bolt import EventSourceResponse, ServerSentEvent
 
     from . import realtime, roles

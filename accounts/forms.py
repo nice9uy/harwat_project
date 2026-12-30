@@ -2,6 +2,7 @@ from django import forms
 from django.contrib.auth.forms import AuthenticationForm, PasswordChangeForm
 from django.contrib.auth.models import Group, User
 from django.contrib.auth.validators import UnicodeUsernameValidator as UsernameValidator
+from django.db import transaction
 
 from fleet.images import compress_photo
 from fleet.models import Vehicle
@@ -185,10 +186,25 @@ def simpan_matra(user, kode, matra):
     AkunPublik.objects.filter(user=user).update(matra=matra if kode in roles.BERMATRA else "")
 
 
+MASIH_PUNYA_ANGGOTA = "Ketua Tim ini masih punya anggota. Pindahkan anggotanya ke ketua lain dulu."
+
+
+class KetuaMasihPunyaAnggota(Exception):
+    """The Ketua Tim losing that role still has members."""
+
+
+@transaction.atomic
 def terapkan_keanggotaan(user, kode, ketua=None, admin=None):
     """Give a saved user the role ``kode``: flags, group, place in the Anggota
     tree and, for a Ketua Tim, the Admin ``admin`` above them (a Tim member
-    made Ketua Tim without one keeps their old ketua's Admin)."""
+    made Ketua Tim without one keeps their old ketua's Admin). Raises
+    KetuaMasihPunyaAnggota, with nothing changed, for a Ketua Tim with members."""
+    # The form checked for members, but one may have been added since:
+    # treebeard deletes a node with everything under it, so the node is locked
+    # (add_child locks it too) and checked again first.
+    node = Anggota.objects.select_for_update().filter(user=user).first()
+    if node is not None and node.numchild and kode != roles.KETUA_TIM:
+        raise KetuaMasihPunyaAnggota
     user.is_superuser = kode == roles.SUPERUSER
     # Superuser and Admins are staff (Django admin itself is superuser-only).
     user.is_staff = kode == roles.SUPERUSER or kode in roles.ADMIN
@@ -202,7 +218,6 @@ def terapkan_keanggotaan(user, kode, ketua=None, admin=None):
         # The Ketua Tim a Pimpinan Tim picked go with the role.
         BawahanPimpinan.objects.filter(pimpinan=user).delete()
 
-    node = Anggota.objects.filter(user=user).first()
     if kode == roles.KETUA_TIM:
         if node is not None and not node.is_root():
             if admin is None:
@@ -219,7 +234,7 @@ def terapkan_keanggotaan(user, kode, ketua=None, admin=None):
         if node is None:
             ketua.add_child(user=user)
         elif node.is_root():
-            node.delete()  # was a Ketua Tim without members (checked by the form)
+            node.delete()  # was a Ketua Tim without members (checked above)
             Anggota.objects.get(pk=ketua.pk).add_child(user=user)
         elif node.get_parent().pk != ketua.pk:
             node.move(ketua, pos="last-child")
@@ -393,7 +408,7 @@ class UserEditForm(_SatuanAkunMixin, forms.Form):
         if self.node is not None and self.node.get_children_count() and kode != roles.KETUA_TIM:
             self.add_error(
                 "keanggotaan",
-                "Ketua Tim ini masih punya anggota. Pindahkan anggotanya ke ketua lain dulu.",
+                MASIH_PUNYA_ANGGOTA,
             )
         return cleaned
 
@@ -448,23 +463,18 @@ class VpnForm(forms.Form):
         return nilai
 
     def save(self, user):
-        from .vpn_utils import generate_keypair, ip_bebas
+        from .vpn_utils import generate_keypair
         peer_name = self.cleaned_data.get("peer_name", "").strip()
         client_ip = self.cleaned_data.get("client_ip", "").strip()
         preshared_key = self.cleaned_data.get("preshared_key", "").strip()
         if peer_name:
-            vpn = VpnPeer.objects.filter(user=user).first()
-            # Generate keypair only if not already generated
-            if vpn and vpn.private_key:
-                priv, pub = vpn.private_key, vpn.public_key
-            else:
-                priv, pub = generate_keypair()
-            client_ip = client_ip or (vpn.client_ip if vpn else "") or ip_bebas()
-            VpnPeer.objects.update_or_create(user=user, defaults={
-                "peer_name": peer_name,
-                "private_key": priv, "public_key": pub,
-                "client_ip": client_ip, "preshared_key": preshared_key,
-            })
+            vpn = VpnPeer.objects.filter(user=user).first() or VpnPeer(user=user)
+            if not vpn.private_key:
+                vpn.private_key, vpn.public_key = generate_keypair()
+            vpn.peer_name, vpn.preshared_key = peer_name, preshared_key
+            # Still empty: VpnPeer.save() takes a free one.
+            vpn.client_ip = client_ip or vpn.client_ip
+            vpn.save()
         else:
             VpnPeer.objects.filter(user=user).delete()
 
@@ -565,6 +575,15 @@ def clean_foto(files, nama, label, errors):
 KONDISI_WAJIB_BUKTI = {"RR": "Rusak Ringan", "RB": "Rusak Berat", "TA": "Tidak Ada"}
 
 
+def angka_bulat(teks):
+    """``teks`` as a whole number a PositiveIntegerField holds, else None.
+    (str.isdigit() alone also takes "²", which int() refuses.)"""
+    if not (teks.isascii() and teks.isdigit()) or len(teks) > 10:
+        return None
+    angka = int(teks)
+    return angka if angka <= 2147483647 else None
+
+
 class _ChecklistForm(forms.ModelForm):
     """Tab PEMERIKSAAN: scanned vehicle, header fields and the checklist.
 
@@ -615,12 +634,9 @@ class _ChecklistForm(forms.ModelForm):
             if kondisi not in kondisi_valid:
                 errors.append(f"Kondisi {nomor}. {nama} belum dipilih.")
             jumlah_raw = self.data.get(prefix + "jml", "").strip() if self.pakai_jumlah else ""
-            jumlah = None
-            if jumlah_raw:
-                if not jumlah_raw.isdigit():
-                    errors.append(f"Jumlah {nomor}. {nama} harus angka 0 atau lebih.")
-                else:
-                    jumlah = int(jumlah_raw)
+            jumlah = angka_bulat(jumlah_raw)
+            if jumlah_raw and jumlah is None:
+                errors.append(f"Jumlah {nomor}. {nama} harus angka 0 atau lebih.")
             fotos = clean_foto(self.files, prefix + "foto", f"{nomor}. {nama}", errors)
             keterangan = self.data.get(prefix + "keterangan", "").strip()
             if kondisi in KONDISI_WAJIB_BUKTI and not fotos and not keterangan:
@@ -718,9 +734,9 @@ class PemeriksaanDieselForm(_ChecklistForm):
         extra = {"satuan": self.data.get(prefix + "sat", "").strip()[:30]}
         for field, kolom in (("jumlah_riil", "riil"), ("jumlah_nyata", "nyata")):
             raw = self.data.get(prefix + kolom, "").strip()
-            if raw and not raw.isdigit():
+            extra[field] = angka_bulat(raw)
+            if raw and extra[field] is None:
                 errors.append(f"Jumlah {kolom} {label} harus angka 0 atau lebih.")
-            extra[field] = int(raw) if raw.isdigit() else None
         return extra
 
 

@@ -9,7 +9,7 @@ from django.contrib import messages
 from django.contrib.auth import login as auth_login, logout as auth_logout, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.models import User
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Count, Prefetch, Q
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render, resolve_url
@@ -22,7 +22,7 @@ from fleet.images import compress_photo
 from fleet.models import Vehicle
 
 from . import batas_login, dashboard, golongan, km_jadwal, pemeriksaan, pimpinan_tim, roles, status
-from .forms import TEXT_INPUT_CLASSES, clean_foto, terapkan_keanggotaan, BiodataForm, GantiPasswordForm, UbahTimForm, SatuanForm, LaporanForm, LoginForm, UserCreateForm, UserEditForm, VpnForm
+from .forms import MASIH_PUNYA_ANGGOTA, TEXT_INPUT_CLASSES, KetuaMasihPunyaAnggota, angka_bulat, clean_foto, terapkan_keanggotaan, BiodataForm, GantiPasswordForm, UbahTimForm, SatuanForm, LaporanForm, LoginForm, UserCreateForm, UserEditForm, VpnForm
 from .models import Anggota, DraftPemeriksaan, DraftPerbaikan, Laporan, PekerjaanAktif, Satuan, VpnPeer
 from .paging import halaman
 from .middleware import WAJIB_GANTI_PASSWORD
@@ -374,6 +374,20 @@ def anggota_tim_view(request):
     })
 
 
+def _simpan_user_baru(form):
+    """Save a valid UserCreateForm; False, with the error on the form, when
+    the username was taken after the form checked it (Simpan sent twice)."""
+    try:
+        with transaction.atomic():
+            form.save()
+    except IntegrityError:
+        if not User.objects.filter(username__iexact=form.cleaned_data["username"]).exists():
+            raise
+        form.add_error("username", "Nama pengguna ini sudah dipakai.")
+        return False
+    return True
+
+
 @login_required
 def anggota_tim_tambah_view(request, ketua_uid):
     kode = roles.keanggotaan_kode(request.user)
@@ -382,9 +396,7 @@ def anggota_tim_tambah_view(request, ketua_uid):
         return HttpResponse(status=403)
     if request.method == "POST":
         form = UserCreateForm(request.POST, ketua=ketua)
-        if form.is_valid():
-            with transaction.atomic():
-                form.save()
+        if form.is_valid() and _simpan_user_baru(form):
             if request.headers.get("HX-Request") == "true":
                 resp = HttpResponse(status=204)
                 resp["HX-Redirect"] = reverse("accounts:anggota_tim")
@@ -443,8 +455,15 @@ def anggota_tim_vpn_view(request, user_uid):
     }
     if request.method == "POST":
         form = VpnForm(request.POST, initial=initial, user=target)
+        tersimpan = False
         if form.is_valid():
-            form.save(target)
+            try:
+                with transaction.atomic():
+                    form.save(target)
+                tersimpan = True
+            except IntegrityError:  # taken after the form checked it
+                form.add_error("client_ip", "IP ini sudah dipakai peer lain.")
+        if tersimpan:
             if request.headers.get("HX-Request") == "true":
                 resp = HttpResponse(status=204)
                 resp["HX-Redirect"] = reverse("accounts:anggota_tim")
@@ -710,10 +729,19 @@ def pemeriksaan_draft_view(request, vehicle_uid):
             return JsonResponse({"ok": False}, status=400)
         if not isinstance(data, dict) or len(request.body) > DRAFT_MAKS_BYTE:
             return JsonResponse({"ok": False}, status=400)
-        DraftPemeriksaan.objects.update_or_create(
-            vehicle=vehicle, pemeriksa=request.user,
-            defaults={"data": data},
-        )
+        cfg = golongan.for_vehicle(vehicle)
+        with transaction.atomic():
+            # An auto-save still on its way when the inspection was saved must
+            # not bring the draft back. The row lock (Simpan takes it too)
+            # puts one after the other.
+            Vehicle.objects.select_for_update().filter(pk=vehicle.pk).first()
+            if cfg is None or not cfg.pemeriksaan_model.objects.filter(
+                vehicle=vehicle, pemeriksa__akun=request.user,
+                dibuat_pada__gte=timezone.now() - datetime.timedelta(seconds=SIMPAN_GANDA_DETIK),
+            ).exists():
+                DraftPemeriksaan.objects.update_or_create(
+                    vehicle=vehicle, pemeriksa=request.user, defaults={"data": data},
+                )
         return JsonResponse({"ok": True})
     draft = DraftPemeriksaan.objects.filter(vehicle=vehicle, pemeriksa=request.user).first()
     return JsonResponse(draft.data if draft else {})
@@ -886,7 +914,8 @@ def _clean_perbaikan(data, files, daftar, kondisi, pakai_jumlah):
         if kode not in kondisi_valid:
             errors.append(f"Kondisi perbaikan {label} belum dipilih.")
         jumlah_raw = data.get(prefix + "jml", "").strip() if pakai_jumlah else ""
-        if jumlah_raw and not jumlah_raw.isdigit():
+        jumlah = angka_bulat(jumlah_raw)
+        if jumlah_raw and jumlah is None:
             errors.append(f"Jumlah perbaikan {label} harus angka 0 atau lebih.")
         fotos = clean_foto(files, prefix + "foto", f"perbaikan {label}", errors)
         entry = {
@@ -896,7 +925,7 @@ def _clean_perbaikan(data, files, daftar, kondisi, pakai_jumlah):
             "fotos": fotos,
         }
         if pakai_jumlah:
-            entry["jumlah"] = int(jumlah_raw) if jumlah_raw.isdigit() else None
+            entry["jumlah"] = jumlah
         entries.append(entry)
     if not entries and not errors:
         errors.append("Pilih minimal satu item lalu klik Perbaikan untuk mengisinya.")
@@ -974,10 +1003,30 @@ def perbaikan_draft_view(request, vehicle_uid):
             return JsonResponse({"ok": False}, status=400)
         if not isinstance(data, dict) or len(request.body) > DRAFT_MAKS_BYTE:
             return JsonResponse({"ok": False}, status=400)
-        DraftPerbaikan.objects.update_or_create(vehicle=vehicle, teknisi=request.user, defaults={"data": data})
+        with transaction.atomic():
+            # As on Form Pemeriksaan: not one that arrives after its repair was saved.
+            Vehicle.objects.select_for_update().filter(pk=vehicle.pk).first()
+            if not _sudah_diperbaiki(request.user, vehicle, data):
+                DraftPerbaikan.objects.update_or_create(vehicle=vehicle, teknisi=request.user, defaults={"data": data})
         return JsonResponse({"ok": True})
     draft = DraftPerbaikan.objects.filter(vehicle=vehicle, teknisi=request.user).first()
     return JsonResponse(draft.data if draft else {})
+
+
+def _sudah_diperbaiki(user, vehicle, data):
+    """Whether the repair in the draft ``data`` was just saved by ``user``."""
+    cfg = golongan.for_vehicle(vehicle)
+    if cfg is None:
+        return False
+    baru_saja = cfg.perbaikan_model.objects.filter(
+        teknisi__akun=user, item__pemeriksaan__vehicle=vehicle,
+        dibuat_pada__gte=timezone.now() - datetime.timedelta(seconds=PERBAIKAN_GANDA_DETIK),
+    ).values_list("item_id", "kondisi", "keterangan")
+    return any(
+        data.get(f"perbaikan_{item}_aktif") and data.get(f"perbaikan_{item}_kondisi") == kondisi
+        and str(data.get(f"perbaikan_{item}_keterangan", "")).strip() == keterangan
+        for item, kondisi, keterangan in baru_saja
+    )
 
 
 @login_required
@@ -1119,9 +1168,7 @@ def user_create(request):
     kwargs = {"kode_pengelola": kode_pengelola, "ketua": ketua, "admin": admin}
     if request.method == "POST":
         form = UserCreateForm(request.POST, **kwargs)
-        if form.is_valid():
-            with transaction.atomic():
-                form.save()
+        if form.is_valid() and _simpan_user_baru(form):
             success_url = reverse("accounts:pengaturan")
             if request.headers.get("HX-Request") == "true":
                 response = HttpResponse(status=204)
@@ -1290,9 +1337,15 @@ def user_edit(request, uid):
     }
     if request.method == "POST":
         form = UserEditForm(request.POST, **kwargs)
+        tersimpan = False
         if form.is_valid():
-            with transaction.atomic():
-                form.save()
+            try:
+                with transaction.atomic():
+                    form.save()
+                tersimpan = True
+            except KetuaMasihPunyaAnggota:  # added after the form checked
+                form.add_error("keanggotaan", MASIH_PUNYA_ANGGOTA)
+        if tersimpan:
             messages.success(request, f"Keanggotaan {akun.username} berhasil diubah.")
             success_url = reverse("accounts:pengaturan")
             if request.headers.get("HX-Request") == "true":

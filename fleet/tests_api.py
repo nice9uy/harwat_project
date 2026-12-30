@@ -297,3 +297,28 @@ class VehicleApiUpdateTests(TransactionTestCase):
     def test_status_left_out_stays_as_it_is(self):
         self.assertEqual(self._put().status_code, 200)
         self.assertEqual(self.vehicle.status, "dalam_perbaikan")
+
+
+class VehicleUpdateRaceTests(TransactionTestCase):
+    """A status set while an API update is under way is not written over."""
+
+    def test_status_set_meanwhile_is_kept(self):
+        from unittest import mock
+
+        from fleet import api as fleet_api
+
+        root = User.objects.create_superuser(username="root-api", password="rahasia-123")
+        vehicle = Vehicle.objects.create(nopol="B 77 API", merek="Hino")
+        asli = fleet_api.VehicleViewSet.perform_update
+
+        async def sela(viewset, obj):
+            await Vehicle.objects.filter(pk=vehicle.pk).aupdate(status="dalam_perbaikan")
+            return await asli(viewset, obj)
+        with mock.patch.object(fleet_api.VehicleViewSet, "perform_update", sela), TestClient(api) as client:
+            response = client.put(
+                f"/api/vehicles/{vehicle.pk}", json={"nopol": "B 77 API", "merek": "Isuzu"},
+                headers=_auth_headers(root),
+            )
+        self.assertEqual(response.status_code, 200)
+        vehicle.refresh_from_db()
+        self.assertEqual((vehicle.merek, vehicle.status), ("Isuzu", "dalam_perbaikan"))
