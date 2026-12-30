@@ -16,9 +16,9 @@ from django.test import Client
 from django.urls import reverse
 
 from accounts import roles
-from accounts.models import Anggota, DraftPemeriksaan, Laporan, PemeriksaanGolonganB, PemeriksaanGolonganBItem, Satuan
+from accounts.models import Anggota, DraftPemeriksaan, KmJadwal, Laporan, PemeriksaanGolonganB, PemeriksaanGolonganBItem, Satuan
 from accounts.tests_bantu import akun
-from fleet.models import Vehicle
+from fleet.models import Servis, Vehicle
 
 try:
     from playwright.sync_api import Error as PlaywrightError, expect, sync_playwright
@@ -112,6 +112,36 @@ class BrowserTests(StaticLiveServerTestCase):
         page.wait_for_timeout(300)
         self.assertEqual(diminta, [])
         self.assertTrue(page.url.endswith(reverse("accounts:info_profile")))
+
+    # --- the dashboard's vehicle list ----------------------------------------
+
+    def test_a_service_is_recorded_from_the_perlu_servis_card(self):
+        KmJadwal.objects.update_or_create(komponen="KM Kendaraan", defaults={"interval_km": 5000})
+        Vehicle.objects.update(ditambahkan_oleh=self.ketua)
+        self._biodata()
+        PemeriksaanGolonganB.objects.create(
+            pemeriksa=Laporan.objects.get(), vehicle=self.vehicle, pembagian_kelas="1", eselon_reparasi="1",
+            macam_pemeriksaan="tehnis", buku_jalan="ada", km_kendaraan=9000,
+        )
+        page = self._buka(self.ketua, "accounts:dashboard")
+        jumlah = page.locator("section:visible button", has_text="Perlu Servis").locator("p").nth(1)
+        expect(jumlah).to_have_text("1")
+        jumlah.click()
+        page.locator("button:visible", has_text="Daftar kendaraan").click()
+        modal = page.locator("#dashboard-modal-body")
+        expect(modal).to_contain_text("9000 km sejak awal")
+        modal.get_by_role("button", name="Catat Servis").click()
+        modal.locator("[name=jenis_servis]").fill("Ganti oli")
+        modal.locator("[name=km]").fill("9.100")
+        modal.get_by_role("button", name="Simpan").click()
+        expect(modal).to_contain_text("sudah dicatat")
+        modal.get_by_role("button", name="Kembali ke daftar").click()
+        expect(modal).to_contain_text("Tidak ada data.")
+        # Closed: the page reads its numbers again.
+        with page.expect_navigation():
+            modal.get_by_role("button", name="Tutup").click()
+        expect(jumlah).to_have_text("0")
+        self.assertEqual(Servis.objects.get().km, 9100)
 
     # --- Form Pemeriksaan's draft -------------------------------------------
 

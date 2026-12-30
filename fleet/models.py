@@ -170,9 +170,15 @@ class Servis(models.Model):
     vehicle = models.ForeignKey(Vehicle, on_delete=models.PROTECT, related_name="servis", verbose_name="Kendaraan")
     tanggal = models.DateField()
     jenis_servis = models.CharField(max_length=150, verbose_name="Jenis Servis")
+    # The odometer at the service: the next one is counted from it.
+    km = models.PositiveIntegerField(null=True, blank=True, verbose_name="KM saat servis")
     bengkel = models.CharField(max_length=150, blank=True, verbose_name="Bengkel / Tempat")
     biaya = models.PositiveBigIntegerField(null=True, blank=True, verbose_name="Biaya (Rp)")
     keterangan = models.TextField(blank=True)
+    dicatat_oleh = models.ForeignKey(
+        "auth.User", on_delete=models.SET_NULL, null=True, blank=True, editable=False,
+        related_name="servis_dicatat", verbose_name="Dicatat oleh",
+    )
     dibuat_pada = models.DateTimeField(auto_now_add=True)
 
     class Meta:

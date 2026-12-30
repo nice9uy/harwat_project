@@ -58,8 +58,8 @@ class JadwalAdmin(admin.ModelAdmin):
 
 @admin.register(Servis)
 class ServisAdmin(admin.ModelAdmin):
-    list_display = ["tanggal", "vehicle", "jenis_servis", "bengkel", "biaya"]
-    list_select_related = ["vehicle"]
+    list_display = ["tanggal", "vehicle", "jenis_servis", "km", "bengkel", "biaya", "dicatat_oleh"]
+    list_select_related = ["vehicle", "dicatat_oleh"]
     search_fields = ["vehicle__nopol", "jenis_servis", "bengkel", "keterangan"]
     date_hierarchy = "tanggal"
 

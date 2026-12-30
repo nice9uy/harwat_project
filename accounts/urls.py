@@ -2,7 +2,7 @@ from django.urls import path
 from django.views.generic import RedirectView
 
 from . import (
-    aktivasi, analisis, backup, backup_otomatis, daftar, form_group, km_jadwal, laporan, laporan_hapus, laporan_pdf, laporan_tim, keamanan_views, non_kendaraan, pimpinan_tim, pwa, rusak, satuan_io, server, status,
+    aktivasi, analisis, backup, backup_otomatis, daftar, form_group, km_jadwal, laporan, laporan_hapus, laporan_pdf, laporan_tim, keamanan_views, non_kendaraan, pimpinan_tim, pwa, rusak, satuan_io, server, servis, status,
     views,
 )
 
@@ -18,6 +18,7 @@ urlpatterns = [
     path("dashboard/", views.dashboard_view, name="dashboard"),
     path("dashboard/partial/", views.dashboard_partial, name="dashboard_partial"),
     path("dashboard/kendaraan/", views.dashboard_kendaraan, name="dashboard_kendaraan"),
+    path("dashboard/kendaraan/<uuid:uid>/servis/", servis.servis_catat, name="servis_catat"),
     path("pemeriksaan/", views.laporan_view, name="pemeriksaan"),
     path("pemeriksaan/cek-captcha/", views.pemeriksaan_captcha_view, name="pemeriksaan_captcha"),
     path("pemeriksaan/checklist/<str:kode>/", views.pemeriksaan_checklist_view, name="pemeriksaan_checklist"),

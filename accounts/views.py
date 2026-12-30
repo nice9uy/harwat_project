@@ -28,6 +28,7 @@ from .models import Anggota, DraftPemeriksaan, DraftPerbaikan, Laporan, Pekerjaa
 from .paging import halaman
 from .middleware import WAJIB_GANTI_PASSWORD
 from .roles import keanggotaan_label
+from .servis import boleh_catat
 
 
 def _get_success_url(request):
@@ -176,6 +177,9 @@ def dashboard_kendaraan(request):
     return render(request, "accounts/_dashboard_kendaraan_modal.html", {
         "judul": judul, "halaman": page, "kartu": kartu, "non": non, "cari": cari,
         "pakai_alasan": kartu == "perlu_servis",
+        # Narrowed to one matra, the modal's own links stay so.
+        "matra": request.GET.get("matra", ""),
+        "boleh_servis": boleh_catat(request.user), "query": request.GET.urlencode(),
         "grafik": grafik, "satuan": request.GET.get("satuan", "") if satuan_nama else "", "satuan_nama": satuan_nama,
     })
 

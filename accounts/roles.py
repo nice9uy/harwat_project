@@ -102,7 +102,7 @@ def boleh_ubah_laporan(user):
 # those pages call). A view listed nowhere (login, logout, admin, ...) is
 # not restricted by menu.
 MENU_VIEWS = {
-    "dashboard": {"accounts:dashboard", "accounts:dashboard_partial", "accounts:dashboard_kendaraan"},
+    "dashboard": {"accounts:dashboard", "accounts:dashboard_partial", "accounts:dashboard_kendaraan", "accounts:servis_catat"},
     "armada": {
         "fleet:vehicle_list", "fleet:vehicle_create", "fleet:vehicle_update",
         "fleet:vehicle_delete", "fleet:vehicle_delete_confirm", "fleet:vehicle_photos",

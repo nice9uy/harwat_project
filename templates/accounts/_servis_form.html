@@ -1,0 +1,56 @@
+{% comment %}
+Catat Servis in the dashboard's modal (accounts.servis.servis_catat): the form,
+or once saved (`tercatat`) what is left to do. `query`: the list's own query
+string, to go back to it.
+{% endcomment %}
+<div class="mb-4 flex items-center justify-between gap-3">
+    <div class="min-w-0">
+        <h2 class="text-lg font-semibold text-navy dark:text-slate-100">Catat Servis</h2>
+        <p class="text-sm text-slate-500 dark:text-slate-400">{{ vehicle.nopol }} · {{ vehicle.merek }} · {{ vehicle.get_group_kendaraan_display }}</p>
+    </div>
+    <button type="button" hx-get="{% url 'accounts:dashboard_kendaraan' %}?{{ query }}" hx-target="#dashboard-modal-body" hx-swap="innerHTML"
+            class="shrink-0 rounded-md border border-slate-300 dark:border-slate-600 px-3 py-1.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700">Kembali ke daftar</button>
+</div>
+{% if tercatat %}
+<div class="rounded-md border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-800 dark:border-green-800 dark:bg-green-950/40 dark:text-green-200" role="status">
+    <p class="font-semibold">Servis {{ tercatat.jenis_servis }} tanggal {{ tercatat.tanggal|date:"d-m-Y" }} sudah dicatat.</p>
+    {% if not alasan %}<p class="mt-1">Kendaraan ini tidak lagi masuk Perlu Servis.</p>{% endif %}
+</div>
+{% if alasan %}
+<div class="mt-3 rounded-md border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+    <p class="font-semibold">Masih masuk Perlu Servis: {{ alasan }}</p>
+    <p class="mt-1">Komponen yang rusak diselesaikan lewat Form Perbaikan, bukan lewat catatan servis.</p>
+</div>
+{% endif %}
+{% else %}
+{% if alasan %}<p class="mb-4 rounded-md border border-violet-200 bg-violet-50 px-3 py-2 text-sm text-violet-800 dark:border-violet-800 dark:bg-violet-950/40 dark:text-violet-200">Jatuh tempo: {{ alasan }}</p>{% endif %}
+<form method="post"
+      hx-post="{% url 'accounts:servis_catat' vehicle.uuid %}?{{ query }}"
+      hx-target="#dashboard-modal-body"
+      hx-swap="innerHTML"
+      hx-disabled-elt="find button[type=submit]"
+      class="space-y-4">
+    {% csrf_token %}
+    {% if form.non_field_errors %}<p class="text-xs text-red-600 dark:text-red-400">{{ form.non_field_errors.0 }}</p>{% endif %}
+    <div class="grid gap-4 sm:grid-cols-2">
+        {% for field in form %}
+        <div{% if field.name == "keterangan" %} class="sm:col-span-2"{% endif %}>
+            <label for="{{ field.id_for_label }}" class="block text-sm font-medium text-slate-700 dark:text-slate-300 mb-1">{{ field.label }}{% if field.field.required %} <span class="text-red-500">*</span>{% endif %}</label>
+            {{ field }}
+            {% if field.errors %}<p class="text-xs text-red-600 dark:text-red-400 mt-1">{{ field.errors.0 }}</p>{% endif %}
+            {% if field.name == "km" %}<p class="text-xs text-slate-500 dark:text-slate-400 mt-1">Hitungan KM berikutnya mulai dari angka ini. Kosongkan kalau tidak tahu.</p>{% endif %}
+        </div>
+        {% endfor %}
+    </div>
+    <datalist id="jenis-servis"><option value="Ganti oli"></option><option value="Servis berkala"></option><option value="Tune up"></option></datalist>
+    <button type="submit" class="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-blue-400/50 disabled:cursor-not-allowed disabled:opacity-50">Simpan</button>
+</form>
+{% if riwayat %}
+<h3 class="mb-1 mt-5 text-sm font-semibold text-navy dark:text-slate-100">Servis sebelumnya</h3>
+<ul class="space-y-1 text-sm text-slate-600 dark:text-slate-300">
+    {% for s in riwayat %}
+    <li><span class="tabular-nums">{{ s.tanggal|date:"d-m-Y" }}</span> — {{ s.jenis_servis }}{% if s.km is not None %} · {{ s.km }} km{% endif %}{% if s.bengkel %} · {{ s.bengkel }}{% endif %}</li>
+    {% endfor %}
+</ul>
+{% endif %}
+{% endif %}

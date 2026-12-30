@@ -2,7 +2,9 @@
 {% block title %}Dashboard — Harwat{% endblock %}
 {% block page_title %}Dashboard{% endblock %}
 {% block content %}
-<div x-data="{ tab: 'ringkasan', subtabRingkasan: 'kendaraan', subtabGrafik: 'kendaraan', modalKartu: false }">
+<div x-data="{ tab: 'ringkasan', subtabRingkasan: 'kendaraan', subtabGrafik: 'kendaraan', modalKartu: false, usang: false }"
+     {# A service was recorded in the modal: the page's numbers are read again once it closes. #}
+     @servis-tercatat.window="usang = true" x-init="$watch('modalKartu', (buka) => { if (!buka && usang) window.location.reload(); })">
     {# The matra picker and the tabs stay put under the page header while the page scrolls. #}
     <div class="sticky top-16 z-20 -mx-4 -mt-4 mb-4 bg-slate-50 px-4 pt-4 sm:-mx-6 sm:-mt-6 sm:px-6 sm:pt-6 dark:bg-slate-900 border-b border-slate-200 dark:border-slate-700">
     {# Narrows every tab below to one matra's users (their vehicles and their work); reloads the page. #}

@@ -15,6 +15,14 @@ units shown, and each opens a table of its vehicles per unit and group.
         kartu: null,
         JUDUL: { total: 'Total Kendaraan', siap: 'Siap', ringan: 'Rusak Ringan', berat: 'Rusak Berat', servis: 'Perlu Servis' },
         get rinci() { return this.kartu ? this.cocok.filter((b) => b[this.kartu] > 0) : []; },
+        // The vehicles themselves, in the dashboard's modal (every unit: its pie narrows them).
+        DAFTAR: { total: 'total', siap: 'siap', ringan: 'rusak_ringan', berat: 'rusak_berat', servis: 'perlu_servis' },
+        bukaDaftar() {
+            const url = '{% url 'accounts:dashboard_kendaraan' %}?kartu=' + this.DAFTAR[this.kartu] + '{% if sub == 'non_kendaraan' %}&non=1{% endif %}{% if matra_dashboard %}&matra={{ matra_dashboard }}{% endif %}';
+            this.kartu = null;
+            this.modalKartu = true;
+            htmx.ajax('GET', url, { target: '#dashboard-modal-body', swap: 'innerHTML' });
+        },
         // The popup pages its rows, PER_HAL a page (its totals stay those of every row).
         hal: 1,
         PER_HAL: 15,
@@ -116,7 +124,10 @@ units shown, and each opens a table of its vehicles per unit and group.
                     <span x-text="kartu === 'total' ? 'Semua Kendaraan' : 'Kendaraan ' + (JUDUL[kartu] || '')"></span>
                     <span class="rounded-full bg-slate-200 px-2 py-0.5 text-xs font-medium tabular-nums text-slate-600 dark:bg-slate-700 dark:text-slate-300" x-text="kartu ? jumlah(kartu) : 0"></span>
                 </h2>
-                <button type="button" @click="kartu = null" class="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700">Tutup</button>
+                <div class="flex shrink-0 items-center gap-2">
+                    <button type="button" @click="bukaDaftar()" class="rounded-md bg-blue-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-blue-700">Daftar kendaraan</button>
+                    <button type="button" @click="kartu = null" class="rounded-md border border-slate-300 px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700">Tutup</button>
+                </div>
             </div>
             <p class="mb-3 text-sm text-slate-500 dark:text-slate-400">
                 Jumlah kendaraan per satuan dan jenis kendaraan<span x-show="q" x-cloak> · filter satuan: <span class="font-medium" x-text="q"></span></span>

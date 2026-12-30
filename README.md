@@ -367,10 +367,10 @@ walaupun VPN-nya masih tersambung.
 | Peran | Yang bisa dilakukan |
 |---|---|
 | Superuser | Semua menu, termasuk Kendaraan, Non Kendaraan, Form Group, Server, Backup, Admin Panel |
-| Admin | Mengelola pengguna dan satuan, laporan, dashboard matranya sendiri |
+| Admin | Mengelola pengguna dan satuan, laporan, dashboard matranya sendiri, mencatat servis |
 | Pimpinan | Melihat dashboard semua matra, laporan, jadwal, servis (tanpa form dan pengaturan) |
 | Pimpinan Ketua Tim | Melihat tim para Ketua Tim yang dipilihnya, dashboard matranya sendiri |
-| Ketua Tim | Mengelola anggota timnya, melihat laporan dan dashboard timnya |
+| Ketua Tim | Mengelola anggota timnya, melihat laporan dan dashboard timnya, mencatat servis kendaraan timnya |
 | Tim Pemeriksaan | Form Pemeriksaan |
 | Tim Perbaikan | Form Perbaikan |
 | Tim Penambahan Data | Form Tambah |
@@ -379,6 +379,10 @@ walaupun VPN-nya masih tersambung.
 Akun Pimpinan dan Pimpinan Ketua Tim hanya bisa dibuat, diubah, dan dihapus oleh superuser.
 Matra dan satuan anggota tim selalu mengikuti Ketua Tim-nya. Password awal akun baru
 adalah `12345` — minta setiap pengguna menggantinya lewat menu Ganti Password.
+
+Servis rutin dicatat dari dashboard: klik kartu Perlu Servis (atau kartu lain) → **Daftar kendaraan** →
+**Catat Servis**. Hitungan KM dan bulannya mulai lagi dari servis itu. Catatan yang salah hanya bisa
+diubah atau dihapus superuser di Admin Panel, bagian Servis.
 
 Golongan kendaraan: Golongan B, Motor, Kendaraan Diesel, Jeep Diesel, RANPUR, RANTIS, RANSUS,
 RANUM. Form pemeriksaan tersedia untuk semuanya kecuali RANPUR dan RANUM.

@@ -1,5 +1,7 @@
 """Pengaturan > KM: the parts marked * on the inspection form and every how
 many km each is due a check."""
+import datetime
+
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -149,7 +151,7 @@ def perlu_servis(vehicles):
 
     * Waktu Servis: that many months since the last service (a Servis record
       or a repair), or since the vehicle was added when it never had one;
-    * Interval KM: the odometer (read at the inspections) went up that many km
+    * Interval KM: the odometer (read at the inspections and services) went up that many km
       since the last service (_km_sejak), or since new when it never had one.
 
     Motor's oil parts have intervals of their own, counted from the last
@@ -202,6 +204,13 @@ def perlu_servis(vehicles):
             .values_list("vehicle_id", "dibuat_pada", kolom)
         ):
             bacaan.setdefault(vid, []).append((waktu, km))
+    for vid, tanggal, km in (
+        Servis.objects.filter(vehicle__in=ids, tanggal__lte=timezone.localdate()).exclude(km=None)
+        .values_list("vehicle_id", "tanggal", "km")
+    ):
+        # The last reading of its day: the count starts from it.
+        akhir_hari = timezone.make_aware(datetime.datetime.combine(tanggal, datetime.time.max))
+        bacaan.setdefault(vid, []).append((akhir_hari, km))
     # Sorted here: a vehicle that changed group has readings on two forms.
     bacaan = {vid: [(timezone.localtime(w).date(), km) for w, km in sorted(b)] for vid, b in bacaan.items()}
 

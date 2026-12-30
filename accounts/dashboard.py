@@ -471,9 +471,10 @@ def _kegiatan_terbaru(users):
             "detail": v.get_group_kendaraan_display(),
         })
     servis = _milik(Servis.objects.all(), "vehicle__ditambahkan_oleh", users)
-    for s in servis.select_related("vehicle").order_by("-dibuat_pada", "-id")[:KEGIATAN_MAKS]:
+    for s in servis.select_related("vehicle", "dicatat_oleh").order_by("-dibuat_pada", "-id")[:KEGIATAN_MAKS]:
         feed.append({
-            "waktu": s.dibuat_pada, "jenis": "servis", "oleh": "",
+            "waktu": s.dibuat_pada, "jenis": "servis",
+            "oleh": (s.dicatat_oleh.get_full_name() or s.dicatat_oleh.username) if s.dicatat_oleh else "",
             "teks": f"Servis {s.jenis_servis} untuk {s.vehicle.nopol} dicatat",
             "detail": s.bengkel or "",
         })

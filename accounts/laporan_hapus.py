@@ -62,7 +62,7 @@ def _halangan_penambahan(vehicle):
     if any(getattr(vehicle, cfg.relasi).exists() for cfg in golongan.GOLONGAN.values()):
         return "masih punya laporan pemeriksaan. Hapus dulu di Laporan Pemeriksaan."
     if vehicle.servis.exists():
-        return "masih punya catatan servis. Hapus dulu di menu Servis."
+        return "masih punya catatan servis. Minta superuser menghapusnya dulu di Admin Panel, bagian Servis."
     return ""
 
 

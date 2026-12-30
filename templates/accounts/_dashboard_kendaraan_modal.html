@@ -26,7 +26,7 @@
         <svg viewBox="0 0 {{ grafik.sisi }} {{ grafik.sisi }}" class="h-44 w-44 shrink-0" role="img" aria-label="Jumlah kendaraan per satuan">
             {% for b in grafik.irisan %}
             <g {% if b.uuid %}data-saring class="cursor-pointer"
-               hx-get="{% url 'accounts:dashboard_kendaraan' %}?kartu={{ kartu }}{% if non %}&amp;non=1{% endif %}{% if cari %}&amp;q={{ cari|urlencode }}{% endif %}&amp;satuan={{ b.uuid }}"
+               hx-get="{% url 'accounts:dashboard_kendaraan' %}?kartu={{ kartu }}{% if matra %}&amp;matra={{ matra|urlencode }}{% endif %}{% if non %}&amp;non=1{% endif %}{% if cari %}&amp;q={{ cari|urlencode }}{% endif %}&amp;satuan={{ b.uuid }}"
                hx-target="#dashboard-modal-body" hx-swap="innerHTML"{% endif %}>
                 <title>{{ b.nama }}: {{ b.nilai }} kendaraan ({{ b.persen }}%)</title>
                 {% if b.path %}<path d="{{ b.path }}" class="iris w{{ b.warna }}"{% if satuan and b.uuid != satuan %} opacity="0.3"{% endif %}></path>
@@ -39,7 +39,7 @@
             {% for b in grafik.irisan %}
             <li>
                 <{% if b.uuid %}button type="button" data-saring
-                    hx-get="{% url 'accounts:dashboard_kendaraan' %}?kartu={{ kartu }}{% if non %}&amp;non=1{% endif %}{% if cari %}&amp;q={{ cari|urlencode }}{% endif %}&amp;satuan={{ b.uuid }}"
+                    hx-get="{% url 'accounts:dashboard_kendaraan' %}?kartu={{ kartu }}{% if matra %}&amp;matra={{ matra|urlencode }}{% endif %}{% if non %}&amp;non=1{% endif %}{% if cari %}&amp;q={{ cari|urlencode }}{% endif %}&amp;satuan={{ b.uuid }}"
                     hx-target="#dashboard-modal-body" hx-swap="innerHTML"{% else %}div{% endif %}
                     class="flex w-full items-center gap-2 rounded px-2 py-1 text-left{% if b.uuid %} hover:bg-slate-100 dark:hover:bg-slate-700{% endif %}{% if satuan and b.uuid == satuan %} bg-slate-100 font-semibold dark:bg-slate-700{% endif %}">
                     <span class="kunci w{{ b.warna }}"></span>
@@ -57,7 +57,7 @@
 <p class="mb-3 flex flex-wrap items-center gap-2 text-sm text-slate-600 dark:text-slate-300">
     Tabel disaring ke satuan
     <span class="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-900/50 dark:text-blue-300">{{ satuan_nama }}</span>
-    <button type="button" hx-get="{% url 'accounts:dashboard_kendaraan' %}?kartu={{ kartu }}{% if non %}&amp;non=1{% endif %}{% if cari %}&amp;q={{ cari|urlencode }}{% endif %}"
+    <button type="button" hx-get="{% url 'accounts:dashboard_kendaraan' %}?kartu={{ kartu }}{% if matra %}&amp;matra={{ matra|urlencode }}{% endif %}{% if non %}&amp;non=1{% endif %}{% if cari %}&amp;q={{ cari|urlencode }}{% endif %}"
             hx-target="#dashboard-modal-body" hx-swap="innerHTML"
             class="rounded-md border border-slate-300 px-2 py-0.5 text-xs font-medium text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-700">Tampilkan semua</button>
 </p>
@@ -68,6 +68,7 @@
       class="flex gap-2 mb-3">
     <input type="hidden" name="kartu" value="{{ kartu }}">
     {% if non %}<input type="hidden" name="non" value="1">{% endif %}
+    {% if matra %}<input type="hidden" name="matra" value="{{ matra }}">{% endif %}
     {% if satuan %}<input type="hidden" name="satuan" value="{{ satuan }}">{% endif %}
     <input type="search" name="q" value="{{ cari }}" placeholder="Cari No. Registrasi, Merk/Type, No. Chasis, No. Mesin…"
            aria-label="Cari kendaraan"
@@ -92,6 +93,7 @@
                 <th class="py-2 px-3 font-medium">Kepemilikan</th>
                 <th class="py-2 px-3 font-medium">Pemeriksaan Terakhir</th>
                 {% if pakai_alasan %}<th class="py-2 px-3 font-medium">Jatuh Tempo</th>{% endif %}
+                {% if boleh_servis %}<th class="py-2 px-3 font-medium">Aksi</th>{% endif %}
             </tr>
         </thead>
         <tbody class="divide-y divide-slate-100 dark:divide-slate-700">
@@ -113,9 +115,15 @@
                 <td class="py-2 px-3 whitespace-nowrap">{{ v.get_kepemilikan_display }}</td>
                 <td class="py-2 px-3 whitespace-nowrap tabular-nums">{% if v.pemeriksaan_terakhir %}{{ v.pemeriksaan_terakhir|date:"d-m-Y H:i" }}{% else %}Belum pernah{% endif %}</td>
                 {% if pakai_alasan %}<td class="py-2 px-3 text-violet-700 dark:text-violet-300">{{ v.alasan_servis }}</td>{% endif %}
+                {% if boleh_servis %}
+                <td class="py-2 px-3">
+                    <button type="button" hx-get="{% url 'accounts:servis_catat' v.uuid %}?{{ query }}" hx-target="#dashboard-modal-body" hx-swap="innerHTML"
+                            class="whitespace-nowrap rounded-md bg-blue-600 px-2 py-1 text-xs font-medium text-white hover:bg-blue-700">Catat Servis</button>
+                </td>
+                {% endif %}
             </tr>
             {% empty %}
-            <tr><td colspan="{% if pakai_alasan %}11{% else %}10{% endif %}" class="py-6 px-3 text-center text-slate-400 dark:text-slate-500">{% if cari %}Tidak ada kendaraan yang cocok dengan "{{ cari }}".{% else %}Tidak ada data.{% endif %}</td></tr>
+            <tr><td colspan="12" class="py-6 px-3 text-center text-slate-400 dark:text-slate-500">{% if cari %}Tidak ada kendaraan yang cocok dengan "{{ cari }}".{% else %}Tidak ada data.{% endif %}</td></tr>
             {% endfor %}
         </tbody>
     </table>
