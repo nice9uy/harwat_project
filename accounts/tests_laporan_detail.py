@@ -7,6 +7,7 @@ from django.test import TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
+from accounts.tests_bantu import akun
 from accounts.models import Laporan, PemeriksaanGolonganB, PemeriksaanGolonganBItem, Satuan
 from fleet.models import Vehicle
 
@@ -391,7 +392,7 @@ class FormTambahMatraTests(TestCase):
     def test_others_add_for_their_own_matra(self):
         from django.core.files.uploadedfile import SimpleUploadedFile
         from accounts.models import AkunPublik
-        user = User.objects.create_user(username="anggota_matra", password="rahasia-123")
+        user = akun("anggota_matra", "tim_penambahan_data")
         AkunPublik.objects.update_or_create(user=user, defaults={"matra": "udara"})
         self.client.login(username="anggota_matra", password="rahasia-123")
         self.assertNotContains(self.client.get(reverse("accounts:form_tambah")), "Matra Laut")

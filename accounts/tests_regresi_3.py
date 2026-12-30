@@ -600,6 +600,110 @@ class BiodataTests(_Data, TestCase):
             self.assertNotContains(response, "NAMA LAMA", msg_prefix=url)
 
 
+class TanpaPeranTests(_Data, TestCase):
+    """An account without a role (made in /admin/) opens only its own profile."""
+
+    def setUp(self):
+        self.user = User.objects.create_user("kosong", password="x")
+        self.client.force_login(self.user)
+
+    def test_every_menu_is_closed(self):
+        self.assertEqual(roles.allowed_menus(self.user), {"info_profile"})
+        for nama in ("dashboard", "pengaturan", "user_create", "laporan_pemeriksaan", "pemeriksaan", "history"):
+            self.assertRedirects(self.client.get(reverse(f"accounts:{nama}")), reverse("accounts:info_profile"), msg_prefix=nama)
+
+    def test_nobody_can_be_added(self):
+        self.client.post(reverse("accounts:user_create"), {"username": "baru", "keanggotaan": "ketua_tim", "matra": "darat"})
+        self.assertFalse(User.objects.filter(username="baru").exists())
+
+
+@override_settings(MEDIA_ROOT=tempfile.mkdtemp())
+class BatasTimTests(_Data, TestCase):
+    """What a Ketua Tim opens and deletes stops at their own team."""
+
+    def setUp(self):
+        self._siapkan()
+        self.ketua2 = self._ketua("ketua2")
+        node2 = Anggota.objects.get(user=self.ketua2)
+        self.pemeriksa = self._anggota("tim1", "tim_pemeriksaan")
+        self.sendiri = self._anggota("tim1b", "tim_perbaikan")
+        self.lain = self._anggota("tim2", "tim_perbaikan", node2)
+        self.vehicle = Vehicle.objects.create(
+            nopol="R 1 UJI", merek="MAUNG", group_kendaraan="rantis", ditambahkan_oleh=self.pemeriksa,
+        )
+        self.hasil = PemeriksaanRantis.objects.create(vehicle=self.vehicle, pemeriksa=self.pemeriksa.lap)
+        self.item = PemeriksaanRantisItem.objects.create(
+            pemeriksaan=self.hasil, nomor=1, nama_alat="Aki", kondisi="RB",
+        )
+        self.client.force_login(self.ketua)
+
+    def _perbaikan(self, user):
+        return PerbaikanRantis.objects.create(teknisi=user.lap, item=self.item, kondisi="B")
+
+    def _hapus(self, jenis, sela=None):
+        """The dialog, then (after ``sela()``) the deletion with its code."""
+        url = reverse("accounts:laporan_hapus", args=[jenis, self.vehicle.uuid])
+        dialog = self.client.get(url)
+        if sela:
+            sela()
+        self.client.post(url, {"captcha": self.client.session.get(f"hapus_laporan_{jenis}_{self.vehicle.pk}", "")})
+        return dialog
+
+    def test_pdfs_of_another_team_are_refused(self):
+        milik = self._perbaikan(self.sendiri)
+        for nama, args in (
+            ("laporan_pemeriksaan_pdf", ["rantis", self.hasil.uuid]),
+            ("laporan_perbaikan_pdf", ["rantis", milik.uuid]),
+            ("laporan_penambahan_pdf", [self.vehicle.uuid]),
+        ):
+            url = reverse(f"accounts:{nama}", args=args)
+            for user, status in ((self.ketua, 200), (self.ketua2, 404), (self.root, 200)):
+                self.client.force_login(user)
+                self.assertEqual(self.client.get(url).status_code, status, (nama, user.username))
+
+    def test_an_inspection_another_team_repaired_is_kept(self):
+        self._perbaikan(self.lain)
+        self.assertContains(self._hapus("pemeriksaan"), "tim lain")
+        self.assertEqual((PemeriksaanRantis.objects.count(), PerbaikanRantis.objects.count()), (1, 1))
+
+    def test_a_repair_by_another_team_saved_meanwhile_is_kept(self):
+        self._hapus("pemeriksaan", sela=lambda: self._perbaikan(self.lain))
+        self.assertEqual((PemeriksaanRantis.objects.count(), PerbaikanRantis.objects.count()), (1, 1))
+
+    def test_work_of_an_account_since_deleted_counts_as_another_teams(self):
+        self._perbaikan(self.lain)
+        self.lain.delete()
+        self._hapus("pemeriksaan")
+        self.assertEqual(PerbaikanRantis.objects.count(), 1)
+
+    def test_the_teams_own_inspection_and_repair_are_deleted(self):
+        self._perbaikan(self.sendiri)
+        self._hapus("pemeriksaan")
+        self.assertEqual((PemeriksaanRantis.objects.count(), PerbaikanRantis.objects.count()), (0, 0))
+
+    def test_a_vehicle_another_team_declared_rusak_is_kept(self):
+        self.hasil.delete()
+        rusak = KendaraanRusak.objects.create(vehicle=self.vehicle, pelapor=self.lain.lap, alasan="x")
+        self.assertContains(self._hapus("penambahan"), "tim lain")
+        self.assertTrue(Vehicle.objects.filter(pk=self.vehicle.pk).exists())
+        self.assertTrue(KendaraanRusak.objects.filter(pk=rusak.pk).exists())
+        KendaraanRusak.objects.filter(pk=rusak.pk).update(pelapor=self.sendiri.lap)
+        self._hapus("penambahan")
+        self.assertFalse(Vehicle.objects.filter(pk=self.vehicle.pk).exists())
+
+    def test_an_admin_and_a_superuser_can_go_on(self):
+        admin = User.objects.create_user("admin1", password="x")
+        admin.groups.add(Group.objects.get(name=roles.GROUP_NAMES[roles.ADMIN_ROLE]))
+        AkunPublik.objects.filter(user=admin).update(matra="darat")
+        for user in (admin, self.root):
+            hasil = PemeriksaanRantis.objects.create(vehicle=self.vehicle, pemeriksa=self.pemeriksa.lap)
+            item = PemeriksaanRantisItem.objects.create(pemeriksaan=hasil, nomor=1, nama_alat="Aki", kondisi="RB")
+            PerbaikanRantis.objects.create(teknisi=self.lain.lap, item=item, kondisi="B")
+            self.client.force_login(user)
+            self._hapus("pemeriksaan")
+            self.assertEqual(PemeriksaanRantis.objects.count(), 0, user.username)
+
+
 class LoginApiTests(TransactionTestCase):
     IP = "203.0.113.7"
 

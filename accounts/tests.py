@@ -18,7 +18,7 @@ from accounts.models import (
 )
 from accounts.roles import keanggotaan_kode
 from fleet.models import Vehicle
-from accounts.tests_bantu import kode_hapus
+from accounts.tests_bantu import akun, kode_hapus
 
 
 def _satuan(nama="Satuan Kerja ABC"):
@@ -35,7 +35,7 @@ TINY_GIF = (
 
 class LoginViewTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="teknisi1", password="rahasia-123")
+        self.user = akun("teknisi1", "pimpinan")
 
     def test_get_login_page(self):
         response = self.client.get(reverse("accounts:login"))
@@ -97,7 +97,7 @@ class PasswordResetPlaceholderTests(TestCase):
 
 class PengaturanViewTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="teknisi1", password="rahasia-123")
+        self.user = akun("teknisi1", "admin")
 
     def test_redirects_when_not_authenticated(self):
         response = self.client.get(reverse("accounts:pengaturan"))
@@ -137,7 +137,7 @@ def _buat_ketua(username="ketua1"):
 
 class UserCreateViewTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="teknisi1", password="rahasia-123")
+        self.user = akun("teknisi1", "superuser")
         self.client.login(username="teknisi1", password="rahasia-123")
         self.ketua = _buat_ketua()
 
@@ -191,6 +191,7 @@ class UserCreateViewTests(TestCase):
 
 
     def test_non_superuser_cannot_create_superuser(self):
+        self.client.force_login(akun("admin1", "admin"))
         response = self.client.get(reverse("accounts:user_create"))
         self.assertNotContains(response, 'value="superuser"')
         self._create("superuser")
@@ -211,6 +212,8 @@ class UserCreateViewTests(TestCase):
         self.assertContains(response, "<th class=\"py-2 px-4 font-medium\">Keanggotaan</th>", html=True)
         self.assertContains(response, "Tim Perbaikan")
         # Superuser accounts are listed for superusers only.
+        self.client.force_login(akun("admin1", "admin"))
+        response = self.client.get(reverse("accounts:pengaturan"))
         self.assertNotContains(response, "Superuser")
         self.client.login(username="root", password="rahasia-123")
         self.assertContains(self.client.get(reverse("accounts:pengaturan")), "Superuser")
@@ -264,7 +267,7 @@ def _pemeriksaan_data(vehicle, **overrides):
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class LaporanViewTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="teknisi1", password="rahasia-123")
+        self.user = akun("teknisi1", "tim_pemeriksaan")
         self.vehicle = Vehicle.objects.create(nopol="B 9021 XY", merek="Hino Dutro")
 
     def test_url_is_pemeriksaan_and_old_laporan_url_redirects(self):
@@ -425,7 +428,7 @@ class LaporanViewTests(TestCase):
 
 class DashboardViewTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="teknisi1", password="rahasia-123")
+        self.user = akun("teknisi1", "admin")
 
     def test_dashboard_redirects_when_not_authenticated(self):
         response = self.client.get(reverse("accounts:dashboard"))
@@ -520,7 +523,7 @@ class DashboardViewTests(TestCase):
 
 class DashboardPartialViewTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="teknisi1", password="rahasia-123")
+        self.user = akun("teknisi1", "pimpinan")
 
     def test_redirects_when_not_authenticated(self):
         response = self.client.get(reverse("accounts:dashboard_partial"))
@@ -561,7 +564,7 @@ class RevokedTokenModelTests(TestCase):
 
 class FormTambahViewTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="teknisi1", password="rahasia-123")
+        self.user = akun("teknisi1", "superuser")
 
     def test_redirects_when_not_authenticated(self):
         response = self.client.get(reverse("accounts:form_tambah"))
@@ -605,7 +608,7 @@ class FormTambahViewTests(TestCase):
 
 class HistoryPerbaikanMenuTests(TestCase):
     def setUp(self):
-        self.user = User.objects.create_user(username="teknisi1", password="rahasia-123")
+        self.user = akun("teknisi1", "superuser")
 
     def test_pages_require_login(self):
         for name in ("history", "perbaikan"):
@@ -639,7 +642,7 @@ class HistoryPerbaikanMenuTests(TestCase):
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class PemeriksaanGolonganBSaveTests(TestCase):
     def setUp(self):
-        User.objects.create_user(username="teknisi1", password="rahasia-123")
+        akun("teknisi1", "tim_pemeriksaan")
         self.client.login(username="teknisi1", password="rahasia-123")
         self.vehicle = Vehicle.objects.create(nopol="B 9021 XY", merek="Hino Dutro")
 
@@ -719,7 +722,7 @@ class PemeriksaanGolonganBSaveTests(TestCase):
 
 class PemeriksaanCaptchaCheckTests(TestCase):
     def setUp(self):
-        User.objects.create_user(username="teknisi1", password="rahasia-123")
+        akun("teknisi1", "tim_pemeriksaan")
         self.client.login(username="teknisi1", password="rahasia-123")
         self.client.get(reverse("accounts:pemeriksaan"))
         self.url = reverse("accounts:pemeriksaan_captcha")
@@ -760,7 +763,7 @@ class PemeriksaanCaptchaCheckTests(TestCase):
 
 class HistoryScanTests(TestCase):
     def setUp(self):
-        User.objects.create_user(username="teknisi1", password="rahasia-123")
+        akun("teknisi1", "tim_perbaikan")
         self.client.login(username="teknisi1", password="rahasia-123")
         self.vehicle = Vehicle.objects.create(nopol="B 9021 XY", merek="Hino Dutro")
 
@@ -972,7 +975,7 @@ class TemplateCommentTests(TestCase):
 
 class UserDeleteTests(TestCase):
     def setUp(self):
-        self.admin = User.objects.create_user(username="operator", password="rahasia-123")
+        self.admin = akun("operator", "admin")
         self.client.login(username="operator", password="rahasia-123")
         self.target = User.objects.create_user(username="teknisi9", password="x")
         self.root = User.objects.create_superuser(username="root", password="rahasia-123")
@@ -1081,7 +1084,7 @@ class MenuAccessTests(TestCase):
 
 class SidebarLogoutTests(TestCase):
     def test_keluar_is_at_the_bottom_of_the_sidebar(self):
-        User.objects.create_user(username="teknisi1", password="rahasia-123")
+        akun("teknisi1", "pimpinan")
         self.client.login(username="teknisi1", password="rahasia-123")
         content = self.client.get(reverse("accounts:dashboard")).content.decode()
         button = content.index('@click="sidebarOpen = false; logoutOpen = true"')
@@ -1119,7 +1122,7 @@ def _bermotor_data(vehicle, **overrides):
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class PemeriksaanBermotorTests(TestCase):
     def setUp(self):
-        User.objects.create_user(username="teknisi1", password="rahasia-123")
+        akun("teknisi1", "tim_pemeriksaan")
         self.client.login(username="teknisi1", password="rahasia-123")
         self.vehicle = Vehicle.objects.create(nopol="B 7777 KB", merek="Toyota Hilux", group_kendaraan="bermotor")
 
@@ -1280,7 +1283,7 @@ class CssCacheBustingTests(TestCase):
 
 class KetuaTimHierarchyTests(TestCase):
     def setUp(self):
-        User.objects.create_user(username="operator", password="rahasia-123")
+        akun("operator", "superuser")
         self.client.login(username="operator", password="rahasia-123")
 
     def _post(self, username, keanggotaan, ketua=None):
@@ -1354,7 +1357,7 @@ class UserEditTests(TestCase):
     def setUp(self):
         from django.contrib.auth.models import Group
         self.Group = Group
-        User.objects.create_user(username="operator", password="rahasia-123")
+        akun("operator", "superuser")
         self.client.login(username="operator", password="rahasia-123")
         self.ketua_a = _buat_ketua("ketua_a")
         self.ketua_b = _buat_ketua("ketua_b")
@@ -1410,14 +1413,20 @@ class UserEditTests(TestCase):
         self.assertEqual(self._node("ketua_a").numchild, 0)
 
     def test_cannot_edit_self_or_superuser(self):
-        me = User.objects.get(username="operator")
+        me = akun("admin1", "admin")
+        self.client.force_login(me)
         self._ubah(me, "ketua_tim")
-        self.assertIsNone(self._node("operator"))
+        self.assertIsNone(self._node("admin1"))
         root = User.objects.create_superuser(username="root", password="x")
         self._ubah(root, "pimpinan")
         root.refresh_from_db()
         self.assertTrue(root.is_superuser)
-        self.assertNotContains(self.client.get(reverse("accounts:user_edit", args=[self.pemeriksa.publik.uuid])), 'value="superuser"')
+        # On a user the admin does manage, the role isn't offered.
+        self.ketua_a.admin = me
+        self.ketua_a.save(update_fields=["admin"])
+        self.assertNotContains(
+            self.client.get(reverse("accounts:user_edit", args=[self.ketua_a.user.publik.uuid])), 'value="superuser"',
+        )
 
 
 
@@ -1447,7 +1456,7 @@ class PengaturanHierarchyTableTests(TestCase):
 
 class TambahAnggotaTests(TestCase):
     def setUp(self):
-        User.objects.create_user(username="operator", password="rahasia-123")
+        akun("operator", "superuser")
         self.client.login(username="operator", password="rahasia-123")
         self.ketua = _buat_ketua("tes")
         self.bukan_ketua = User.objects.create_user(username="biasa", password="x")
@@ -1586,7 +1595,7 @@ class GantiPasswordTests(TestCase):
 class PengaturanCollapseTests(TestCase):
     def test_ketua_row_toggles_its_members(self):
         from django.contrib.auth.models import Group
-        User.objects.create_user(username="operator", password="rahasia-123")
+        akun("operator", "admin")
         self.client.login(username="operator", password="rahasia-123")
         ketua = _buat_ketua("tes")
         _buat_ketua("sendiri")
@@ -1621,7 +1630,7 @@ def _diesel_data(vehicle, **overrides):
 @override_settings(MEDIA_ROOT=tempfile.mkdtemp())
 class PemeriksaanDieselTests(TestCase):
     def setUp(self):
-        User.objects.create_user(username="teknisi1", password="rahasia-123")
+        akun("teknisi1", "tim_pemeriksaan")
         self.client.login(username="teknisi1", password="rahasia-123")
         self.vehicle = Vehicle.objects.create(nopol="B 3333 DD", merek="Isuzu Elf", group_kendaraan="diesel")
 
@@ -1709,7 +1718,7 @@ class PemeriksaanRantisTests(TestCase):
     """RANTIS: the Jeep Diesel layout with its own 116 parts."""
 
     def setUp(self):
-        user = User.objects.create_user(username="teknisi1", password="rahasia-123")
+        user = akun("teknisi1", "superuser")
         self.client.login(username="teknisi1", password="rahasia-123")
         self.vehicle = Vehicle.objects.create(nopol="R 1 TS", merek="Maung", group_kendaraan="rantis")
         # The inspector is the account's own biodata (Info Profil).
@@ -1777,7 +1786,7 @@ class PemeriksaanRantisTests(TestCase):
 
 class SatuanTests(TestCase):
     def setUp(self):
-        User.objects.create_user(username="operator", password="rahasia-123")
+        akun("operator", "admin")
         self.client.login(username="operator", password="rahasia-123")
 
     def test_pengaturan_has_satuan_tab_and_table(self):
@@ -1823,7 +1832,7 @@ class SatuanTests(TestCase):
 
 class SatuanDipakaiTests(TestCase):
     def setUp(self):
-        User.objects.create_user(username="operator", password="rahasia-123")
+        akun("operator", "superuser")
         self.client.login(username="operator", password="rahasia-123")
 
     def test_biodata_satuan_is_a_choice_from_the_satuan_table(self):
@@ -1942,7 +1951,7 @@ class LaporanMenuTests(TestCase):
 
 class DashboardGrafikTests(TestCase):
     def setUp(self):
-        User.objects.create_user(username="u", password="rahasia-123")
+        akun("u", "pimpinan")
         self.client.login(username="u", password="rahasia-123")
 
     def test_tabs_and_charts(self):
@@ -1978,7 +1987,7 @@ class DashboardGrafikTests(TestCase):
 
 class StaticScriptVersionTests(TestCase):
     def test_app_scripts_carry_a_version(self):
-        User.objects.create_user(username="u", password="rahasia-123")
+        akun("u", "pimpinan")
         self.client.login(username="u", password="rahasia-123")
         content = self.client.get(reverse("accounts:dashboard")).content.decode()
         for nama in ("js/qr-scan.js", "js/autocomplete.js", "js/datepicker.js", "js/kompres-foto.js"):

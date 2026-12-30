@@ -210,8 +210,11 @@ FORM_TAMBAH = [
     ("non_kendaraan", "Non Kendaraan"),
 ]
 
-# Roles limited to some menus; every other role (and a user without one)
-# sees everything but MENU_SUPERUSER.
+# An account without a role (made in Django admin, or its group taken off
+# there): only its own profile, until someone gives it a role.
+MENU_TANPA_PERAN = ["info_profile"]
+
+# The menus of every role but the superuser's.
 MENU_PER_KEANGGOTAAN = {
     # Admins see everything except the three Tim forms (dashboard first: it's home).
     **dict.fromkeys(ADMIN, ["dashboard"] + [
@@ -270,8 +273,10 @@ MENU_HOME = {
 
 def _menu_user(user):
     """Menus of the user's role in order (the first is home), or None for all."""
-    menus = MENU_PER_KEANGGOTAAN.get(keanggotaan_kode(user))
-    return [m for m in menus if m not in MENU_SUPERUSER] if menus else None
+    if user.is_superuser:
+        return None
+    menus = MENU_PER_KEANGGOTAAN.get(keanggotaan_kode(user), MENU_TANPA_PERAN)
+    return [m for m in menus if m not in MENU_SUPERUSER]
 
 
 def allowed_menus(user):
@@ -279,8 +284,7 @@ def allowed_menus(user):
         return frozenset()
     if user.is_superuser:
         return ALL_MENUS - MENU_LAPANGAN
-    menus = _menu_user(user)
-    return frozenset(menus) if menus else ALL_MENUS - MENU_SUPERUSER - MENU_TIM - MENU_ADMIN - MENU_LAPANGAN
+    return frozenset(_menu_user(user))
 
 
 def home_view_name(user):

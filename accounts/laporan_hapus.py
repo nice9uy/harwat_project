@@ -75,6 +75,26 @@ def _halangan_penambahan(vehicle):
     return ""
 
 
+def _halangan(user, vehicle, jenis, hapus, users):
+    """Why this can't be deleted (yet), or ''. A Ketua Tim doesn't take
+    another team's work along: that is left to an Admin or a superuser. Work
+    whose account is gone counts as another team's."""
+    if jenis == "penambahan" and (halangan := _halangan_penambahan(vehicle)):
+        return halangan
+    if roles.keanggotaan_kode(user) != roles.KETUA_TIM:
+        return ""
+    if jenis == "penambahan" and vehicle.rusak.exclude(pelapor__akun__in=users).exists():
+        return "sudah dinyatakan rusak/tidak layak pakai oleh tim lain. Minta Admin untuk menghapusnya."
+    if jenis == "pemeriksaan" and any(
+        cfg.perbaikan_model.objects.filter(
+            item__pemeriksaan__in=[h for h in hapus if isinstance(h, cfg.pemeriksaan_model)],
+        ).exclude(teknisi__akun__in=users).exists()
+        for cfg in golongan.GOLONGAN.values()
+    ):
+        return "sudah diperbaiki oleh tim lain, dan perbaikan itu akan ikut terhapus. Minta Admin untuk menghapusnya."
+    return ""
+
+
 @login_required
 def laporan_hapus(request, jenis, uid):
     if jenis not in JENIS:
@@ -93,14 +113,14 @@ def laporan_hapus(request, jenis, uid):
 
     if jenis == "penambahan":
         hapus, ikut = [vehicle], [*vehicle.fotos.all(), *vehicle.rusak.all()]
-        konteks["halangan"] = _halangan_penambahan(vehicle)
     elif jenis == "rusak":
         # The declarations only; the vehicle's status follows its inspections again.
         hapus = ikut = list(_milik(vehicle.rusak.all(), "pelapor__akun", users))
     else:
         hapus, ikut = _catatan(vehicle, jenis, users)
     konteks["jumlah"] = len(hapus)
-    if konteks.get("halangan"):
+    konteks["halangan"] = _halangan(request.user, vehicle, jenis, hapus, users)
+    if konteks["halangan"]:
         return render(request, "accounts/_laporan_hapus.html", konteks)
 
     session_key = f"hapus_laporan_{jenis}_{vehicle.pk}"
@@ -113,6 +133,12 @@ def laporan_hapus(request, jenis, uid):
         berkas = _berkas(ikut)
         try:
             with transaction.atomic():
+                # Form Perbaikan and Form Rusak take this lock too: what they
+                # saved since the check above is seen here, not deleted.
+                Vehicle.objects.select_for_update().filter(pk=vehicle.pk).first()
+                if halangan := _halangan(request.user, vehicle, jenis, hapus, users):
+                    messages.error(request, f"Kendaraan {vehicle.nopol} {halangan}")
+                    return redirect(url_laporan)
                 for o in hapus:
                     o.delete()
                 if jenis != "penambahan":

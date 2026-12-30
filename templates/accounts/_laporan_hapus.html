@@ -7,7 +7,7 @@
     </div>
     {% if halangan %}
     <p class="text-sm text-slate-600 dark:text-slate-300">
-        Kendaraan <span class="font-semibold text-navy dark:text-slate-100">{{ vehicle.nopol }}</span> belum bisa dihapus.
+        {% if jenis == "pemeriksaan" %}Pemeriksaan kendaraan{% else %}Kendaraan{% endif %} <span class="font-semibold text-navy dark:text-slate-100">{{ vehicle.nopol }}</span> belum bisa dihapus.
     </p>
     <div class="mt-3 rounded-md bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800 px-3 py-2 text-sm text-red-700 dark:text-red-300">
         Kendaraan ini {{ halangan }}

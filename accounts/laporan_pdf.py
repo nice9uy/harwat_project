@@ -27,6 +27,7 @@ from fleet.models import Vehicle
 from fleet.qr import qr_png_with_logo
 
 from . import golongan
+from .laporan import _cakupan, _milik
 
 NAVY = colors.HexColor("#0B1F3A")
 GARIS = colors.HexColor("#CBD5E1")
@@ -414,7 +415,9 @@ def laporan_pemeriksaan_pdf(request, kode, uid):
     if cfg is None:
         raise Http404
     hasil = get_object_or_404(
-        cfg.pemeriksaan_model.objects.select_related("vehicle", "pemeriksa__satuan").prefetch_related(
+        # As in the report it is opened from: the viewer's team(s) only.
+        _milik(cfg.pemeriksaan_model.objects.all(), "pemeriksa__akun", _cakupan(request))
+        .select_related("vehicle", "pemeriksa__satuan").prefetch_related(
             "items__perbaikan",
         ),
         uuid=uid,
@@ -430,7 +433,7 @@ def laporan_perbaikan_pdf(request, kode, uid):
     if cfg is None:
         raise Http404
     perbaikan = get_object_or_404(
-        cfg.perbaikan_model.objects.select_related(
+        _milik(cfg.perbaikan_model.objects.all(), "teknisi__akun", _cakupan(request)).select_related(
             "teknisi__satuan", "item__pemeriksaan__vehicle", "item__pemeriksaan__pemeriksa",
         ).prefetch_related("item__perbaikan__teknisi"),
         uuid=uid,
@@ -443,7 +446,8 @@ def laporan_perbaikan_pdf(request, kode, uid):
 @login_required
 def laporan_penambahan_pdf(request, uid):
     vehicle = get_object_or_404(
-        Vehicle.objects.select_related("ditambahkan_oleh", "penambah__satuan").prefetch_related("fotos"), uuid=uid,
+        _milik(Vehicle.objects.all(), "ditambahkan_oleh", _cakupan(request))
+        .select_related("ditambahkan_oleh", "penambah__satuan").prefetch_related("fotos"), uuid=uid,
     )
     nama_file = f"laporan-penambahan-{slugify(vehicle.nopol)}.pdf"
     return _pdf_response(request, buat_pdf_penambahan(vehicle), nama_file)

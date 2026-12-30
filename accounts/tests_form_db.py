@@ -7,6 +7,7 @@ from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
+from accounts.tests_bantu import akun
 from accounts import golongan
 from accounts.models import FOTO_FIELDS, Laporan, Satuan
 from fleet.models import Vehicle
@@ -144,7 +145,7 @@ class FotoMaksimalTests(TestCase):
 class DraftPemeriksaanTests(TestCase):
     def setUp(self):
         # Not a superuser: a superuser's form isn't auto-saved (accounts.status.dicatat).
-        self.user = User.objects.create_user(username="pemeriksa", password="rahasia-123")
+        self.user = akun("pemeriksa", "tim_pemeriksaan")
         self.client.login(username="pemeriksa", password="rahasia-123")
         self.vehicle = Vehicle.objects.create(nopol="B 1 DR", merek="Uji", group_kendaraan=Vehicle.GroupKendaraan.GOLONGAN_B)
         self.url = reverse("accounts:pemeriksaan_draft", args=[self.vehicle.uuid])
@@ -157,7 +158,7 @@ class DraftPemeriksaanTests(TestCase):
         self.assertEqual(self.client.get(self.url).json(), {"alat_1_kondisi": "B", "keterangan": "catatan"})
         self._simpan({"alat_1_kondisi": "RR"})
         self.assertEqual(self.client.get(self.url).json(), {"alat_1_kondisi": "RR"})
-        User.objects.create_user(username="lain", password="rahasia-123")
+        akun("lain", "tim_pemeriksaan")
         self.client.login(username="lain", password="rahasia-123")
         self.assertEqual(self.client.get(self.url).json(), {})
 
