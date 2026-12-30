@@ -190,7 +190,9 @@ def _periksa_versi(migrasi, dimigrasi_ulang):
     if kurang:
         raise BackupTidakCocok(
             f"Backup ini dibuat sebelum susunan data berubah ({'.'.join(kurang[0])}), sehingga sebagian isinya akan hilang. "
-            "Pasang aplikasi versi saat backup itu dibuat, pulihkan di sana, lalu perbarui aplikasinya."
+            "Pulihkan di server lain yang databasenya kosong dengan aplikasi versi saat backup itu dibuat, perbarui aplikasi "
+            "di sana, lalu buat backup baru dan pulihkan backup baru itu di sini. Jangan memasang versi lama di server ini "
+            "(langkahnya ada di README, bagian Backup)."
         )
 
 

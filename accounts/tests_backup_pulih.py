@@ -108,8 +108,12 @@ class VersiTests(_Dasar):
             **v, "migrasi": [m for m in v["migrasi"] if m != ["accounts", "0068_pimpinan_ketua_tim"]],
         })
         Vehicle.objects.create(nopol="B 2 SL", merek="Uji")
-        with self.assertRaisesRegex(backup.BackupTidakCocok, "0068_pimpinan_ketua_tim"):
+        with self.assertRaisesRegex(backup.BackupTidakCocok, "0068_pimpinan_ketua_tim") as tolak:
             backup.pulihkan(berkas)
+        # Not on this server: its database holds that change as done already,
+        # so it would never be made to the restored data.
+        self.assertIn("server lain yang databasenya kosong", str(tolak.exception))
+        self.assertIn("Jangan memasang versi lama di server ini", str(tolak.exception))
         self.assertTrue(Vehicle.objects.filter(nopol="B 2 SL").exists())
 
     def test_one_from_before_a_mere_new_column_is_restored(self):

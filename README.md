@@ -69,7 +69,7 @@ PASANG_SIMULASI=1 bash -c 'source scripts/pasang-komponen.sh; pasang_komponen po
     dikunci 15 menit. Naikkan (mis. `200`) bila router mengganti alamat asal antar-subnet (SNAT),
     karena semua pengguna di belakangnya lalu tampak sebagai satu alamat.
 - Setelah kontainer hidup, skrip menjalankan migrasi, menulis config server WireGuard, mengisi
-  daftar satuan (Kodam, Korem, Kodim, Koramil), dan menghitung ulang status kendaraan.
+  daftar satuan (Kodam, Korem, Kodim, Koramil) bila masih kosong, dan menghitung ulang status kendaraan.
 - Di akhir, skrip mencetak kontainer yang berjalan dan status replikasi database
   (seharusnya 2 baris `streaming`).
 
@@ -216,8 +216,9 @@ podman cp podman_app1_1:/app/backup/<nama-berkas> ~/                  # salin sa
 podman logs --tail 50 podman_penjadwal_1                             # log penjadwal backup otomatis
 ```
 
-Unggah lewat menu Backup dibatasi 200 MB (`MAX_UPLOAD_MB`). Backup yang lebih besar disalin
-langsung ke server; namanya harus berpola `backup-<tanggal>-<jam>-lengkap.zip`:
+Unggah lewat menu Backup dibatasi 200 MB. Batas itu ada di dua tempat yang harus diubah
+bersama: `MAX_UPLOAD_MB` di `.env.prod` dan `client_max_body_size` di `podman/nginx.conf`.
+Backup yang lebih besar disalin langsung ke server; namanya harus berpola `backup-<tanggal>-<jam>-lengkap.zip`:
 
 ```bash
 podman cp backup-20260101-080000-lengkap.zip podman_app1_1:/app/backup/
@@ -226,8 +227,17 @@ podman exec -u 0 podman_app1_1 chown app:app /app/backup/backup-20260101-080000-
 
 Selama pemulihan pengguna lain melihat halaman pemeliharaan. Backup mencatat versi aplikasinya:
 backup dari versi yang lebih baru, atau dari sebelum susunan data berubah, ditolak dengan
-keterangan. Untuk backup lama seperti itu, pasang dulu versi aplikasi saat backup dibuat,
-pulihkan, lalu perbarui aplikasi.
+keterangan. Backup dari versi yang lebih baru cukup menunggu aplikasi diperbarui. Backup lama
+yang ditolak dipulihkan lewat **server lain yang databasenya kosong**:
+
+1. Di server lain itu, pasang versi aplikasi saat backup dibuat (`git checkout <commit>`, lalu
+   `./prod.sh`) dan pulihkan backup lama tersebut.
+2. Perbarui aplikasinya di sana (`git checkout master`, lalu `./prod.sh`). Data lama ikut
+   disesuaikan pada langkah ini.
+3. Buat backup baru di sana, lalu pulihkan backup baru itu di server utama.
+
+Jangan memasang versi lama di server utama: databasenya sudah mencatat semua penyesuaian data
+sebagai selesai, sehingga data lama yang dipulihkan tidak akan disesuaikan, tanpa pesan apa pun.
 
 Cadangkan juga `.env.prod` dan folder `podman/tls/`: keduanya tidak ada di backup aplikasi
 maupun di git. `.env.prod` menyimpan kunci Django (yang juga mengenkripsi sandi Nextcloud/S3
