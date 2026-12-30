@@ -166,6 +166,12 @@ def for_vehicle(vehicle):
     return for_kode(kode_form(vehicle)) if vehicle is not None else None
 
 
+def punya_pemeriksaan(vehicle):
+    """Whether the vehicle was ever inspected. A group has its own inspection
+    tables, so an inspected vehicle has to stay in its group."""
+    return any(getattr(vehicle, cfg.relasi).exists() for cfg in GOLONGAN.values())
+
+
 # The inspector's Kesimpulan is the vehicle's status on the dashboard cards.
 STATUS_KESIMPULAN = {
     "siap_pakai": Vehicle.Status.SIAP_PAKAI,

@@ -32,6 +32,19 @@ class VehicleWriteSerializer(Serializer):
     group_kendaraan: str = "B"
 
 
+class VehicleUpdateSerializer(Serializer):
+    # No status: it is worked out from the inspections and repairs
+    # (accounts.golongan.perbarui_status), so one sent along is ignored.
+    nopol: str
+    merek: str
+    jenis: str = ""
+    tahun: int | None = None
+    penanggung_jawab: str = ""
+    no_chasis: str = ""
+    no_mesin: str = ""
+    group_kendaraan: str | None = None  # left out: the vehicle's own
+
+
 class VehicleSerializer(VehicleWriteSerializer):
     id: int = field(read_only=True)
 
@@ -72,6 +85,7 @@ class VehicleViewSet(ListMixin, RetrieveMixin, CreateMixin, UpdateMixin, Destroy
     queryset = Vehicle.objects.all()
     serializer_class = VehicleSerializer
     create_serializer_class = VehicleWriteSerializer
+    update_serializer_class = VehicleUpdateSerializer
     auth = [access_auth]
     guards = [IsAuthenticated()]
 
@@ -95,6 +109,14 @@ class VehicleViewSet(ListMixin, RetrieveMixin, CreateMixin, UpdateMixin, Destroy
         await _save_vehicle(obj)
 
     async def perform_update(self, obj):
+        from accounts.golongan import punya_pemeriksaan  # accounts depends on fleet, not the other way round
+
+        lama = await Vehicle.objects.values_list("group_kendaraan", flat=True).aget(pk=obj.pk)
+        if obj.group_kendaraan is None:
+            obj.group_kendaraan = lama
+        # Locked once inspected, as in VehicleForm.
+        if obj.group_kendaraan != lama and await sync_to_async(punya_pemeriksaan)(obj):
+            raise HTTPException(status_code=409, detail="Group of a vehicle with inspections can't be changed")
         await _save_vehicle(obj)
 
 

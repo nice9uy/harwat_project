@@ -130,9 +130,9 @@ class VehicleForm(forms.ModelForm):
         ]
 
     def _punya_pemeriksaan(self):
-        from accounts.golongan import GOLONGAN  # accounts depends on fleet, not the other way round
+        from accounts.golongan import punya_pemeriksaan  # accounts depends on fleet, not the other way round
 
-        return any(getattr(self.instance, cfg.relasi).exists() for cfg in GOLONGAN.values())
+        return punya_pemeriksaan(self.instance)
 
     def clean_group_kendaraan(self):
         group = self.cleaned_data.get("group_kendaraan") or self.instance.group_kendaraan
