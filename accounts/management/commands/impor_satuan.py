@@ -20,10 +20,10 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         with open(options["berkas"], newline="") as f:
             baris = list(csv.DictReader(f))
-        ada = set(Satuan.objects.values_list("nama", flat=True))
+        ada = {Satuan.kunci(nama) for nama in Satuan.objects.values_list("nama", flat=True)}
         baru = [
             Satuan(nama=b["nama"].strip(), keterangan=b.get("keterangan", "").strip())
-            for b in baris if b["nama"].strip() and b["nama"].strip() not in ada
+            for b in baris if b["nama"].strip() and Satuan.kunci(b["nama"]) not in ada
         ]
         Satuan.objects.bulk_create(baru, batch_size=500)
         per_jenis = {}

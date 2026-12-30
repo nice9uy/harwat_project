@@ -941,6 +941,11 @@ class Satuan(models.Model):
     def __str__(self):
         return self.nama
 
+    @staticmethod
+    def kunci(nama):
+        """What makes two names the same unit: capitals and spaces don't count."""
+        return " ".join(nama.split()).casefold()
+
 
 class DraftPemeriksaan(models.Model):
     """Temporary auto-saved draft of a pemeriksaan form (non-file fields only).
@@ -1004,7 +1009,7 @@ class AkunPublik(models.Model):
     # The unit the account belongs to, picked in Tambah User / Edit (typed,
     # with suggestions). Empty for accounts made before it was asked for.
     satuan = models.ForeignKey(
-        "Satuan", on_delete=models.SET_NULL, null=True, blank=True, related_name="akun", verbose_name="Satuan",
+        "Satuan", on_delete=models.PROTECT, null=True, blank=True, related_name="akun", verbose_name="Satuan",
     )
 
     class Meta:

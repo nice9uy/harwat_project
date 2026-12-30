@@ -282,7 +282,7 @@ def info_profile_view(request):
 def info_profile_edit_view(request):
     user = request.user
     laporan = Laporan.objects.filter(akun=user).order_by("-dibuat_pada").first()
-    from .satuan_tim import satuan_tim
+    from .satuan_tim import satuan_ketua as satuan_ketua_tim, satuan_tim
 
     # A Tim member's Satuan is their Ketua Tim's: shown, not picked.
     satuan_ketua = satuan_tim(user)
@@ -300,6 +300,9 @@ def info_profile_edit_view(request):
         return render(request, "accounts/_info_profile_edit.html", {"form": form})
     form = BiodataForm(instance=laporan)
     form.fields["foto"].required = not (laporan and laporan.foto)
+    if roles.keanggotaan_kode(user) == roles.KETUA_TIM:
+        # Theirs in use (the account's): saving the form makes it count everywhere.
+        form.initial["satuan"] = satuan_ketua_tim(user)
     _kunci_satuan(form, satuan_ketua)
     return render(request, "accounts/_info_profile_edit.html", {"form": form, "laporan": laporan})
 
@@ -1415,10 +1418,12 @@ def satuan_delete(request, uid):
     if request.method == "POST":
         if not captcha_hapus.cocok(request, f"satuan:{satuan.uuid}"):
             return _ke_tab_satuan(request, satuan.matra)
-        if satuan.biodata.exists() or satuan.pemeriksaan_golongan_b.exists():
-            messages.error(request, f"Satuan {satuan.nama} masih dipakai di biodata atau pemeriksaan, jadi tidak bisa dihapus.")
+        try:
+            with transaction.atomic():
+                satuan.delete()
+        except IntegrityError:  # ProtectedError, or the database's own check for one picked just now
+            messages.error(request, f"Satuan {satuan.nama} masih dipakai di akun, biodata, atau pemeriksaan, jadi tidak bisa dihapus.")
             return _ke_tab_satuan(request, satuan.matra)
-        satuan.delete()
         messages.success(request, f"Satuan {satuan.nama} berhasil dihapus.")
         return _ke_tab_satuan(request, satuan.matra)
     return render(request, "accounts/_satuan_delete_confirm.html", {

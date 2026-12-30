@@ -63,7 +63,7 @@ def _matra(teks):
 
 def impor_baris(baris, matra_bawaan="darat"):
     """Add the units of ``baris`` (a header row, then name, matra and note).
-    A name already there is kept, with its note and matra replaced when the
+    A name already there (Satuan.kunci) is kept, with its note and matra replaced when the
     sheet gives others. A new unit without a Matra cell gets ``matra_bawaan``.
     Returns the counts."""
     baris = [b for b in baris if any(b)]
@@ -79,28 +79,32 @@ def impor_baris(baris, matra_bawaan="darat"):
         i_ket = next((i for i, k in enumerate(kepala) if k == "keterangan"), None)
         i_matra = next((i for i, k in enumerate(kepala) if k == "matra"), None)
         baris = baris[1:]
-    ada = {s.nama: s for s in Satuan.objects.all()}
-    baru, ubah = {}, []
+    semua = list(Satuan.objects.all())
+    # Its own name first: units may differ only in capitals or spaces from before.
+    ada = {**{Satuan.kunci(s.nama): s for s in semua}, **{s.nama: s for s in semua}}
+    baru, ubah = {}, {}
     for b in baris:
         nama = b[i_nama] if i_nama < len(b) else ""
         keterangan = b[i_ket] if i_ket is not None and i_ket < len(b) else ""
         matra = _matra(b[i_matra]) if i_matra is not None and i_matra < len(b) else ""
-        if not nama or len(nama) > PANJANG_NAMA or nama in baru:
+        kunci = Satuan.kunci(nama)
+        satuan = ada.get(nama) or ada.get(kunci)
+        if not nama or len(nama) > PANJANG_NAMA or kunci in baru:
             hasil["dilewati"] += 1
-        elif nama in ada:
+        elif satuan:
             berubah = False
-            if keterangan and keterangan != ada[nama].keterangan:
-                ada[nama].keterangan, berubah = keterangan, True
-            if matra and matra != ada[nama].matra:
-                ada[nama].matra, berubah = matra, True
+            if keterangan and keterangan != satuan.keterangan:
+                satuan.keterangan, berubah = keterangan, True
+            if matra and matra != satuan.matra:
+                satuan.matra, berubah = matra, True
             if berubah:
-                ubah.append(ada[nama])
+                ubah[satuan.pk] = satuan
             else:
                 hasil["sama"] += 1
         else:
-            baru[nama] = Satuan(nama=nama, keterangan=keterangan, matra=matra or matra_bawaan)
+            baru[kunci] = Satuan(nama=" ".join(nama.split()), keterangan=keterangan, matra=matra or matra_bawaan)
     Satuan.objects.bulk_create(baru.values(), batch_size=500)
-    Satuan.objects.bulk_update(ubah, ["keterangan", "matra"], batch_size=500)
+    Satuan.objects.bulk_update(ubah.values(), ["keterangan", "matra"], batch_size=500)
     hasil["baru"], hasil["diperbarui"] = len(baru), len(ubah)
     return hasil
 

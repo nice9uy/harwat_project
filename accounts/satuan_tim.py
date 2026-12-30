@@ -6,8 +6,9 @@ unit. A team works for its Ketua Tim's unit, so a member's Satuan is kept the
 same as their Ketua Tim's, on the account (AkunPublik.satuan) and on every
 biodata of theirs, whenever it could drift apart: a member added or moved to
 another team, a member's own biodata or account saved, a Ketua Tim's Satuan
-changed (their whole team follows). `manage.py samakan_satuan_tim` brings data
-from before this into line.
+changed (their whole team follows). A Ketua Tim's own account and biodata are
+kept the same too: whichever was changed last counts, in Pengaturan or in Info
+Profil. `manage.py samakan_satuan_tim` brings data from before this into line.
 """
 from .models import AkunPublik, Anggota, Laporan
 
@@ -47,12 +48,13 @@ def samakan_anggota(user):
 
 
 def samakan_tim(ketua):
-    """Every member of ``ketua``'s team onto ``ketua``'s Satuan."""
+    """``ketua`` (account and biodata) and every member of their team onto
+    ``ketua``'s Satuan."""
     node = Anggota.objects.filter(user=ketua, depth=1).first()
     if node is None:
         return 0
     anggota = list(node.get_children().values_list("user_id", flat=True))
-    return _terapkan(anggota, satuan_ketua(ketua))
+    return _terapkan([ketua.pk, *anggota], satuan_ketua(ketua))
 
 
 def samakan(user):
@@ -61,3 +63,14 @@ def samakan(user):
     if Anggota.objects.filter(user=user, depth=1).exists():
         return samakan_tim(user)
     return samakan_anggota(user)
+
+
+def biodata_disimpan(biodata):
+    """After a biodata was saved. A Ketua Tim's newest one sets the Satuan of
+    their account, which their team follows."""
+    user = biodata.akun
+    if Anggota.objects.filter(user=user, depth=1).exists():
+        terbaru = Laporan.objects.filter(akun=user).order_by("-dibuat_pada").values_list("pk", flat=True).first()
+        if terbaru == biodata.pk:
+            AkunPublik.objects.filter(user=user).update(satuan=biodata.satuan_id)
+    samakan(user)

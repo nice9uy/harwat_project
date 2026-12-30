@@ -19,7 +19,7 @@ class AccountsConfig(AppConfig):
         post_delete.connect(_tulis_vpn, sender=VpnPeer, dispatch_uid="accounts_vpn_hapus")
 
         # A Tim member's biodata keeps their Ketua Tim's Satuan, and a Ketua
-        # Tim's team follows a change of theirs (accounts/satuan_tim.py).
+        # Tim's account and team follow a change of theirs (accounts/satuan_tim.py).
         from .models import Laporan
         post_save.connect(_satuan_tim, sender=Laporan, dispatch_uid="accounts_satuan_tim")
 
@@ -60,5 +60,5 @@ def _kabar_aktivasi_simpan(sender, update_fields=None, raw=False, **kwargs):
 def _satuan_tim(sender, instance, raw=False, **kwargs):
     if raw or instance.akun_id is None:
         return
-    from .satuan_tim import samakan
-    samakan(instance.akun)
+    from .satuan_tim import biodata_disimpan
+    biodata_disimpan(instance)

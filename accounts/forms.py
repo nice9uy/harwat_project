@@ -792,6 +792,15 @@ class SatuanForm(forms.ModelForm):
         # Starts on the tab the form was opened from; left out, it stays as it is.
         self.fields["matra"].required = False
 
+    def clean_nama(self):
+        nama = self.cleaned_data["nama"]
+        if nama == self.instance.nama:
+            return nama  # untouched: a twin from before this check stays editable
+        for ada in Satuan.objects.exclude(pk=self.instance.pk).values_list("nama", flat=True):
+            if Satuan.kunci(ada) == Satuan.kunci(nama):
+                raise forms.ValidationError(f"Satuan {ada} sudah ada.")
+        return " ".join(nama.split())
+
     def clean_matra(self):
         return self.cleaned_data.get("matra") or self.instance.matra or "darat"
 
